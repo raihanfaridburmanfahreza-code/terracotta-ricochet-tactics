@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terracotta Ricochet — Bank Shots, Shoves &amp; Crossfire Tactics</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <canvas id="game" aria-label="Terracotta Ricochet isometric turn-based tactics battlefield"></canvas>
+  <header id="mission-header" aria-label="Mission controls"></header>
+  <nav id="turn-order-bar" aria-label="Turn order"></nav>
+  <div id="phase-banner" aria-live="polite"></div>
+  <aside id="combat-log" aria-label="Combat log"></aside>
+  <section id="ability-dock" aria-label="Active unit abilities"></section>
+  <aside id="tile-inspector" aria-label="Terrain details"></aside>
+  <div id="debrief-modal" role="dialog" aria-modal="true"></div>
+  <div id="help-modal" role="dialog" aria-modal="true"></div>
+  <p id="status" role="status" aria-live="polite"></p>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
