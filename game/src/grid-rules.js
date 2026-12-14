@@ -86,7 +86,7 @@ export function computeAttackRange(map, units, unit, ability, fromPos = null) {
       if (!tile || tile.type === 'void') continue;
 
       if (ability.targetMode === 'ground_aoe' || ability.targetMode === 'overwatch') {
-        if (tile.type !== 'pillar') tiles.set(tileKey(x, y), { x, y, direct: true, bankShot: null });
+        if (tile.type !== 'pillar' && tile.type !== 'mirror') tiles.set(tileKey(x, y), { x, y, direct: true, bankShot: null });
         continue;
       }
       if (ability.targetMode === 'empty_tile') {
@@ -137,6 +137,7 @@ export function isTileWalkable(tile) {
   if (!tile) return false;
   return (
     tile.type !== 'pillar' &&
+    tile.type !== 'mirror' &&
     tile.type !== 'parapet' &&
     tile.type !== 'amphora' &&
     tile.type !== 'pylon' &&
@@ -145,5 +146,5 @@ export function isTileWalkable(tile) {
 }
 
 export function isReflectiveAnchor(tile) {
-  return Boolean(tile && (tile.type === 'pillar' || tile.type === 'parapet' || tile.type === 'pylon'));
+  return Boolean(tile && (tile.type === 'pillar' || tile.type === 'mirror' || tile.type === 'parapet' || tile.type === 'pylon'));
 }

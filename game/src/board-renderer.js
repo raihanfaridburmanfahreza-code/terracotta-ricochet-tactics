@@ -1,6 +1,7 @@
 /**
- * Three vivid Mediterranean lighting biomes (Daylight Azure, Sunset Kiln, Twilight Citadel),
- * shimmering sea & sky backdrops, high-contrast elevation tiers, cliff shadows, and tactile props.
+ * Three vivid Mediterranean regions (Sunlit Aqueducts, Volcanic Kilns, Archon Citadel),
+ * coastal villa & aqueduct silhouettes, textured elevation tiers, sunlit directional
+ * cast shadows behind every pillar/parapet/mirror/amphora/olive, and tactile props.
  */
 
 import { ELEV_H, PLINTH_H, TILE_H, TILE_W, drawDiamond, gridToScreen } from './iso-projection.js';
@@ -8,7 +9,6 @@ import { ELEV_H, PLINTH_H, TILE_H, TILE_W, drawDiamond, gridToScreen } from './i
 export function drawMediterraneanBackdrop(ctx, w, h, palette, time) {
   const horizonY = h * 0.44;
 
-  // Sky gradient (bright daylight Mediterranean blue / golden sunset / twilight indigo-violet)
   const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
   sky.addColorStop(0, palette.skyTop);
   sky.addColorStop(0.55, palette.skyMid);
@@ -16,26 +16,50 @@ export function drawMediterraneanBackdrop(ctx, w, h, palette, time) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, horizonY + 2);
 
-  // Shimmering Mediterranean sea below the horizon
   const sea = ctx.createLinearGradient(0, horizonY, 0, h);
   sea.addColorStop(0, palette.seaTop);
   sea.addColorStop(1, palette.seaDeep);
   ctx.fillStyle = sea;
   ctx.fillRect(0, horizonY, w, h - horizonY);
 
-  // Warm sunlight halo & sea reflections
-  const sunX = palette.id === 'sunset' ? w * 0.24 : w * 0.16;
-  const sunY = palette.id === 'sunset' ? horizonY - 26 : h * 0.15;
-  const sun = ctx.createRadialGradient(sunX, sunY, 14, sunX, sunY, w * 0.44);
+  const sunX = palette.id === 'sunset' ? w * 0.22 : w * 0.14;
+  const sunY = palette.id === 'sunset' ? horizonY - 24 : h * 0.14;
+  const sun = ctx.createRadialGradient(sunX, sunY, 14, sunX, sunY, w * 0.46);
   sun.addColorStop(0, palette.sunGlow);
-  sun.addColorStop(0.45, 'rgba(255, 224, 162, 0.14)');
+  sun.addColorStop(0.45, 'rgba(255, 224, 162, 0.15)');
   sun.addColorStop(1, 'rgba(255, 224, 162, 0)');
   ctx.fillStyle = sun;
   ctx.fillRect(0, 0, w, h);
 
-  // Animated sea wave sparkles (vivid daylight turquoise glints / sunset gold shimmer)
   ctx.save();
-  ctx.strokeStyle = palette.id === 'daylight' ? 'rgba(235, 252, 255, 0.32)' : 'rgba(255, 222, 174, 0.22)';
+  // Distant coastal headland hills & regional horizon landmarks
+  ctx.fillStyle =
+    palette.id === 'daylight'
+      ? 'rgba(72, 134, 178, 0.34)'
+      : palette.id === 'sunset'
+        ? 'rgba(84, 30, 36, 0.48)'
+        : 'rgba(22, 20, 56, 0.56)';
+  ctx.beginPath();
+  ctx.moveTo(0, horizonY);
+  ctx.quadraticCurveTo(w * 0.14, horizonY - 56, w * 0.32, horizonY - 14);
+  ctx.quadraticCurveTo(w * 0.56, horizonY - 64, w * 0.78, horizonY - 18);
+  ctx.quadraticCurveTo(w * 0.92, horizonY - 46, w, horizonY - 12);
+  ctx.lineTo(w, horizonY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Twilight stars & crescent moon
+  if (palette.id === 'twilight') {
+    ctx.fillStyle = 'rgba(248, 240, 255, 0.72)';
+    for (let s = 0; s < 28; s++) {
+      const sx = ((s * 173) % (w - 40)) + 20;
+      const sy = ((s * 61) % Math.floor(horizonY - 42)) + 16;
+      ctx.fillRect(sx, sy, s % 3 === 0 ? 2 : 1.3, s % 3 === 0 ? 2 : 1.3);
+    }
+  }
+
+  // Animated sea wave sparkles
+  ctx.strokeStyle = palette.id === 'daylight' ? 'rgba(235, 252, 255, 0.34)' : 'rgba(255, 222, 174, 0.22)';
   ctx.lineWidth = 1.6;
   for (let row = 0; row < 9; row++) {
     const wy = horizonY + 18 + row * 38;
@@ -48,7 +72,7 @@ export function drawMediterraneanBackdrop(ctx, w, h, palette, time) {
     }
   }
 
-  // Distant Mediterranean aqueduct silhouette arches resting cleanly on the horizon
+  // Distant Mediterranean aqueduct silhouette arches
   ctx.fillStyle = palette.archTint;
   const archTop = horizonY - 46;
   ctx.fillRect(0, archTop, w, 6);
@@ -64,8 +88,8 @@ export function drawMediterraneanBackdrop(ctx, w, h, palette, time) {
     ctx.fill();
   }
 
-  // Drifting sunlit motes or kiln embers
-  ctx.fillStyle = palette.id === 'sunset' ? 'rgba(255, 198, 108, 0.50)' : 'rgba(255, 250, 226, 0.36)';
+  // Sunlit motes or kiln embers
+  ctx.fillStyle = palette.id === 'sunset' ? 'rgba(255, 198, 108, 0.52)' : 'rgba(255, 250, 226, 0.36)';
   for (let i = 0; i < 16; i++) {
     const mx = ((i * 193 + time * (8 + (i % 4) * 3)) % (w + 30)) - 15;
     const my = ((i * 87 + Math.sin(time * 0.9 + i) * 14) % (h * 0.8)) + 24;
@@ -98,14 +122,13 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
       const cy = pos.y + recess;
       const baseDepth = tile.elev * eh + plinth - recess;
 
-      // Grounded coastal sea shadow under outer island edge tiles
+      // Grounded coastal drop shadow beneath outer island rim
       if (x === map.width - 1 || y === map.height - 1 || map.tiles[y + 1]?.[x]?.type === 'void' || map.tiles[y]?.[x + 1]?.type === 'void') {
-        ctx.fillStyle = 'rgba(7, 22, 38, 0.30)';
-        drawDiamond(ctx, cx, cy + baseDepth + 9 * zoom, hw * 1.06, hh * 1.06);
+        ctx.fillStyle = 'rgba(7, 22, 38, 0.34)';
+        drawDiamond(ctx, cx + 6 * zoom, cy + baseDepth + 10 * zoom, hw * 1.07, hh * 1.07);
         ctx.fill();
       }
 
-      // Left & right carved stone cliff faces with strong sunlit/shade contrast
       const leftFace = tile.elev >= 2 ? pal.cliffLeft : tile.elev === 1 ? '#D07D52' : '#C7A27A';
       const rightFace = tile.elev >= 2 ? pal.cliffRight : tile.elev === 1 ? '#995032' : '#967252';
 
@@ -117,7 +140,7 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
       ctx.closePath();
       ctx.fillStyle = isCanal ? '#14557D' : leftFace;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(42, 20, 12, 0.38)';
+      ctx.strokeStyle = 'rgba(42, 20, 12, 0.40)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -131,8 +154,9 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
       ctx.fill();
       ctx.stroke();
 
+      // Carved stone masonry courses on cliff faces
       if (tile.elev > 0 && !isCanal) {
-        ctx.strokeStyle = 'rgba(255, 232, 196, 0.28)';
+        ctx.strokeStyle = 'rgba(255, 234, 198, 0.32)';
         for (let lv = 0; lv < tile.elev; lv++) {
           const ly = lv * eh + eh * 0.52;
           ctx.beginPath();
@@ -143,7 +167,6 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
         }
       }
 
-      // High-contrast 3-tier elevation top surface (Tier 0 Cream / Tier +1 Ochre / Tier +2 Terracotta!)
       const checker = (x + y) % 2 === 0;
       drawDiamond(ctx, cx, cy, hw, hh);
       if (isCanal) {
@@ -155,7 +178,7 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
 
         ctx.save();
         ctx.clip();
-        ctx.strokeStyle = 'rgba(210, 248, 255, 0.52)';
+        ctx.strokeStyle = 'rgba(210, 248, 255, 0.54)';
         ctx.lineWidth = 1.6;
         for (let r = -1; r <= 1; r++) {
           const shift = ((time * 20 + (x + y) * 9 + r * 14) % 34) - 17;
@@ -169,37 +192,55 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
         ctx.fillStyle = checker ? pal.tier2Light : pal.tier2Dark;
         ctx.fill();
         drawDiamond(ctx, cx, cy, hw * 0.80, hh * 0.80);
-        ctx.strokeStyle = 'rgba(255, 230, 178, 0.45)';
+        ctx.strokeStyle = 'rgba(255, 232, 180, 0.46)';
         ctx.lineWidth = 1.4;
         ctx.stroke();
       } else if (tile.elev === 1) {
         ctx.fillStyle = checker ? pal.tier1Light : pal.tier1Dark;
         ctx.fill();
         drawDiamond(ctx, cx, cy, hw * 0.82, hh * 0.82);
-        ctx.strokeStyle = 'rgba(154, 72, 36, 0.28)';
+        ctx.strokeStyle = 'rgba(154, 72, 36, 0.30)';
         ctx.lineWidth = 1.1;
         ctx.stroke();
       } else if (tile.type === 'olive') {
-        ctx.fillStyle = checker ? '#C9D69E' : '#B9C88E';
+        ctx.fillStyle = checker ? '#C8D69C' : '#B8C88C';
         ctx.fill();
       } else {
         ctx.fillStyle = checker ? pal.tier0Light : pal.tier0Dark;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(128, 94, 58, 0.16)';
+        // Subtle travertine flagstone veining
+        ctx.strokeStyle = 'rgba(128, 92, 54, 0.18)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(cx - hw * 0.4, cy - hh * 0.4);
-        ctx.lineTo(cx + hw * 0.4, cy + hh * 0.4);
+        ctx.moveTo(cx - hw * 0.44, cy - hh * 0.42);
+        ctx.lineTo(cx + hw * 0.44, cy + hh * 0.42);
+        ctx.moveTo(cx + hw * 0.18, cy - hh * 0.36);
+        ctx.lineTo(cx - hw * 0.24, cy + hh * 0.28);
         ctx.stroke();
       }
 
-      // Drop shadow cast by higher adjacent western/northern terrace!
+      // Sunlit directional cliff shadow cast from higher western/northern terraces!
       if (!isCanal) {
         const northElev = map.tiles[y - 1]?.[x]?.elev ?? tile.elev;
         const westElev = map.tiles[y]?.[x - 1]?.elev ?? tile.elev;
-        if (northElev > tile.elev || westElev > tile.elev) {
-          drawDiamond(ctx, cx, cy, hw * 0.96, hh * 0.96);
-          ctx.fillStyle = 'rgba(42, 24, 16, 0.13)';
+        if (northElev > tile.elev) {
+          ctx.fillStyle = 'rgba(38, 22, 14, 0.22)';
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - hh);
+          ctx.lineTo(cx + hw * 0.72, cy - hh * 0.28);
+          ctx.lineTo(cx + hw * 0.18, cy + hh * 0.22);
+          ctx.lineTo(cx - hw * 0.58, cy - hh * 0.42);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (westElev > tile.elev) {
+          ctx.fillStyle = 'rgba(38, 22, 14, 0.24)';
+          ctx.beginPath();
+          ctx.moveTo(cx - hw, cy);
+          ctx.lineTo(cx, cy - hh);
+          ctx.lineTo(cx + hw * 0.26, cy - hh * 0.15);
+          ctx.lineTo(cx - hw * 0.36, cy + hh * 0.62);
+          ctx.closePath();
           ctx.fill();
         }
       }
@@ -221,7 +262,7 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
       }
 
       drawDiamond(ctx, cx, cy, hw, hh);
-      ctx.strokeStyle = isCanal ? 'rgba(170, 236, 255, 0.52)' : 'rgba(72, 42, 22, 0.45)';
+      ctx.strokeStyle = isCanal ? 'rgba(170, 236, 255, 0.54)' : 'rgba(72, 42, 22, 0.46)';
       ctx.lineWidth = 1.25;
       ctx.stroke();
 
@@ -230,19 +271,18 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
         ctx.moveTo(cx - hw + 1.5, cy);
         ctx.lineTo(cx, cy - hh + 1.5);
         ctx.lineTo(cx + hw - 1.5, cy);
-        ctx.strokeStyle = 'rgba(255, 252, 240, 0.62)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(255, 252, 240, 0.65)';
+        ctx.lineWidth = 1.25;
         ctx.stroke();
       }
 
       if (tile.type === 'stairs') {
         for (let st = -1; st <= 1; st++) {
           const offset = st * 6.5 * zoom;
-          ctx.fillStyle = 'rgba(255, 244, 220, 0.55)';
           ctx.beginPath();
           ctx.moveTo(cx - hw * 0.46, cy + offset - 3);
           ctx.lineTo(cx + hw * 0.46, cy + offset + 3);
-          ctx.strokeStyle = 'rgba(108, 56, 28, 0.72)';
+          ctx.strokeStyle = 'rgba(108, 56, 28, 0.75)';
           ctx.lineWidth = 2.6;
           ctx.stroke();
         }
@@ -251,17 +291,29 @@ export function drawIsometricTileGrid(ctx, state, originX, originY, zoom) {
   }
 }
 
+function drawDirectionalCastShadow(ctx, cx, cy, lenX, lenY, widthR, zoom) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(24, 15, 10, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(cx - widthR * 0.4 * zoom, cy + 2 * zoom);
+  ctx.lineTo(cx + widthR * 0.7 * zoom, cy - 3 * zoom);
+  ctx.lineTo(cx + (lenX + widthR * 0.45) * zoom, cy + (lenY - 2) * zoom);
+  ctx.lineTo(cx + (lenX - widthR * 0.45) * zoom, cy + (lenY + 4) * zoom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, palette, time) {
-  if (tile.type === 'pillar') {
-    const colW = 28 * zoom;
-    const colH = 58 * zoom;
+  if (tile.type === 'pillar' || tile.type === 'mirror') {
+    const isMirror = tile.type === 'mirror';
+    const colW = (isMirror ? 24 : 28) * zoom;
+    const colH = (isMirror ? 54 : 58) * zoom;
 
-    ctx.beginPath();
-    ctx.ellipse(cx + 10 * zoom, cy + 5 * zoom, colW * 0.78, colW * 0.36, 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(24, 14, 10, 0.30)';
-    ctx.fill();
+    // Long sunlit directional cast shadow stretching lower-right!
+    drawDirectionalCastShadow(ctx, cx + 4 * zoom, cy + 2 * zoom, 38, 17, 15, zoom);
 
-    ctx.fillStyle = '#D1BA96';
+    ctx.fillStyle = isMirror ? '#5C448A' : '#D1BA96';
     ctx.beginPath();
     ctx.ellipse(cx, cy + 2 * zoom, colW * 0.64, colW * 0.32, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -270,16 +322,22 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
     ctx.stroke();
 
     const grad = ctx.createLinearGradient(cx - colW * 0.5, cy, cx + colW * 0.5, cy);
-    grad.addColorStop(0, '#FFF9EE');
-    grad.addColorStop(0.45, '#EFE0C6');
-    grad.addColorStop(1, '#AC8E6B');
+    if (isMirror) {
+      grad.addColorStop(0, '#FFFDF0');
+      grad.addColorStop(0.4, '#8CF6FF');
+      grad.addColorStop(0.75, '#4768C4');
+      grad.addColorStop(1, '#261D54');
+    } else {
+      grad.addColorStop(0, '#FFF9EE');
+      grad.addColorStop(0.45, '#EFE0C6');
+      grad.addColorStop(1, '#AC8E6B');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(cx - colW * 0.44, cy - colH, colW * 0.88, colH);
-    ctx.strokeStyle = '#52321E';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = isMirror ? '#F7D05A' : '#52321E';
+    ctx.lineWidth = isMirror ? 1.8 : 1.4;
     ctx.strokeRect(cx - colW * 0.44, cy - colH, colW * 0.88, colH);
 
-    // Gleaming bronze-gold reflective Bank-Shot mirror band
     const mg = ctx.createLinearGradient(cx - colW * 0.44, 0, cx + colW * 0.44, 0);
     mg.addColorStop(0, '#C88D2B');
     mg.addColorStop(0.45, '#FFF5B8');
@@ -290,7 +348,7 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
     ctx.lineWidth = 1.1;
     ctx.strokeRect(cx - colW * 0.47, cy - colH * 0.62, colW * 0.94, 9.5 * zoom);
 
-    ctx.strokeStyle = 'rgba(110, 78, 50, 0.34)';
+    ctx.strokeStyle = isMirror ? 'rgba(255, 255, 255, 0.55)' : 'rgba(110, 78, 50, 0.34)';
     ctx.lineWidth = 1.1;
     for (let f = -1; f <= 1; f++) {
       const fx = cx + f * colW * 0.21;
@@ -300,9 +358,9 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#CC623D';
+    ctx.fillStyle = isMirror ? '#D9A026' : '#CC623D';
     ctx.fillRect(cx - colW * 0.58, cy - colH - 7 * zoom, colW * 1.16, 8 * zoom);
-    ctx.fillStyle = '#FDF4E2';
+    ctx.fillStyle = isMirror ? '#E6FCFF' : '#FDF4E2';
     ctx.beginPath();
     ctx.ellipse(cx, cy - colH - 7 * zoom, colW * 0.58, colW * 0.28, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -310,10 +368,18 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
     ctx.lineWidth = 1.3;
     ctx.stroke();
 
-    // Flickering marble torch brazier in Sunset/Twilight biomes, or golden mirror diamond in Daylight!
-    if (palette.torchGlow && !isActiveAnchor) {
+    if (isMirror) {
+      const pulse = 8 + Math.sin(time * 7) * 1.8;
+      ctx.fillStyle = 'rgba(120, 248, 255, 0.35)';
+      ctx.beginPath();
+      ctx.arc(cx, cy - colH - 12 * zoom, pulse * zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFE866';
+      drawDiamond(ctx, cx, cy - colH - 12 * zoom, 8 * zoom, 5 * zoom);
+      ctx.fill();
+    } else if (palette.torchGlow && !isActiveAnchor) {
       const fr = (6 + Math.sin(time * 11 + tile.x * 2) * 1.4) * zoom;
-      ctx.fillStyle = 'rgba(255, 168, 66, 0.35)';
+      ctx.fillStyle = 'rgba(255, 168, 66, 0.38)';
       ctx.beginPath();
       ctx.arc(cx, cy - colH - 12 * zoom, fr * 2.1, 0, Math.PI * 2);
       ctx.fill();
@@ -322,7 +388,7 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
       ctx.arc(cx, cy - colH - 11 * zoom, fr * 0.72, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      ctx.fillStyle = isActiveAnchor ? '#FFE666' : 'rgba(228, 168, 56, 0.78)';
+      ctx.fillStyle = isActiveAnchor ? '#FFE666' : 'rgba(228, 168, 56, 0.80)';
       drawDiamond(ctx, cx, cy - colH - 7 * zoom, 7.5 * zoom, 4.2 * zoom);
       ctx.fill();
     }
@@ -330,10 +396,7 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
   }
 
   if (tile.type === 'pylon') {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 3 * zoom, 13 * zoom, 6.5 * zoom, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(18, 22, 36, 0.34)';
-    ctx.fill();
+    drawDirectionalCastShadow(ctx, cx + 2 * zoom, cy + 2 * zoom, 24, 11, 9, zoom);
     ctx.fillStyle = '#D9A43B';
     ctx.strokeStyle = '#4A2C0E';
     ctx.lineWidth = 1.6;
@@ -351,6 +414,8 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
   if (tile.type === 'parapet') {
     const w = 34 * zoom;
     const h = 22 * zoom;
+    drawDirectionalCastShadow(ctx, cx + 10 * zoom, cy + 6 * zoom, 26, 12, 22, zoom);
+
     ctx.fillStyle = '#E6CFA9';
     ctx.beginPath();
     ctx.moveTo(cx - w, cy);
@@ -380,7 +445,6 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Crisp Half-Cover Shield emblem inlaid on parapet cap
     ctx.fillStyle = '#FFF4DC';
     ctx.strokeStyle = '#5A2614';
     ctx.lineWidth = 1.2;
@@ -405,11 +469,7 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
   }
 
   if (tile.type === 'amphora') {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 4 * zoom, 15 * zoom, 7.5 * zoom, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(26, 12, 6, 0.36)';
-    ctx.fill();
-
+    drawDirectionalCastShadow(ctx, cx + 2 * zoom, cy + 2 * zoom, 22, 10, 12, zoom);
     ctx.strokeStyle = '#9C3E1B';
     ctx.lineWidth = 3 * zoom;
     ctx.beginPath();
@@ -453,12 +513,18 @@ export function drawArchitecturalProp(ctx, tile, cx, cy, zoom, isActiveAnchor, p
   if (tile.type === 'olive') {
     const ox = cx - 16 * zoom;
     const oy = cy - 6 * zoom;
+    // Soft dappled sunlit tree shadow to lower-right
+    ctx.save();
+    ctx.translate(ox + 15 * zoom, oy + 6 * zoom);
+    ctx.rotate(0.2);
     ctx.beginPath();
-    ctx.ellipse(ox + 3 * zoom, oy + 4 * zoom, 15 * zoom, 7 * zoom, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20, 32, 18, 0.28)';
+    ctx.ellipse(0, 0, 22 * zoom, 9 * zoom, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20, 34, 18, 0.28)';
     ctx.fill();
+    ctx.restore();
+
     ctx.fillStyle = '#6E4C34';
-    ctx.fillRect(ox - 3.2 * zoom, oy - 19 * zoom, 6.4 * zoom, 19 * zoom);
+    ctx.fillRect(ox - 3.4 * zoom, oy - 20 * zoom, 6.8 * zoom, 20 * zoom);
     const puffs = [
       { dx: -9, dy: -23, r: 11, c: '#3D7346' },
       { dx: 8, dy: -21, r: 10, c: '#32613A' },

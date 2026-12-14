@@ -25,7 +25,7 @@ export function findRicochetBankShots(map, units, attackerPos, targetPos, maxRan
         const bx = x + dir.dx;
         const by = y + dir.dy;
         const bt = getTile(map, bx, by);
-        if (!bt || bt.type === 'pillar' || bt.type === 'void') continue;
+        if (!bt || bt.type === 'pillar' || bt.type === 'mirror' || bt.type === 'void') continue;
 
         const cross = Math.abs((x - attackerPos.x) * (targetPos.y - y) - (y - attackerPos.y) * (targetPos.x - x));
         if (cross < 1) continue;
@@ -38,13 +38,13 @@ export function findRicochetBankShots(map, units, attackerPos, targetPos, maxRan
         const bankEval = evaluateElevationAndCover(map, units, attackerPos, targetPos, 'ranged', { x: bx, y: by });
         const bypassesBlock = !directLos.clear;
         const bypassesCover = directEval.coverPenalty < bankEval.coverPenalty;
-        if (!bypassesBlock && !bypassesCover && anchor.type !== 'pillar' && anchor.type !== 'pylon') continue;
+        if (!bypassesBlock && !bypassesCover && anchor.type !== 'pillar' && anchor.type !== 'mirror' && anchor.type !== 'pylon') continue;
 
         const score =
           (bypassesBlock ? 60 : 0) +
           (bypassesCover ? 45 : 0) +
           (bankEval.coverType === 'none' ? 30 : 0) +
-          (anchor.type === 'pillar' || anchor.type === 'pylon' ? 36 : 8) -
+          (anchor.type === 'mirror' ? 44 : anchor.type === 'pillar' || anchor.type === 'pylon' ? 36 : 8) -
           (d1 + d2) * 3;
 
         faceCandidates.push({
@@ -98,10 +98,10 @@ export function evaluateElevationAndCover(map, units, attackerPos, targetPos, at
     for (const d of checkDirs) {
       const adj = getTile(map, targetPos.x + d.dx, targetPos.y + d.dy);
       if (!adj) continue;
-      if (adj.type === 'pillar') {
+      if (adj.type === 'pillar' || adj.type === 'mirror') {
         coverType = 'pillar';
         coverPenalty = -40;
-        coverSource = { x: adj.x, y: adj.y, label: 'Pillar Cover' };
+        coverSource = { x: adj.x, y: adj.y, label: adj.type === 'mirror' ? 'Mirror Cover' : 'Pillar Cover' };
         break;
       }
       if (adj.type === 'parapet' && coverPenalty > -20) {
@@ -145,12 +145,12 @@ export function evaluateElevationAndCover(map, units, attackerPos, targetPos, at
 export function getDirectionalCoverShields(map, units, tx, ty) {
   const shields = [];
   const tile = getTile(map, tx, ty);
-  if (!tile || tile.type === 'void' || tile.type === 'pillar' || tile.type === 'parapet') return shields;
+  if (!tile || tile.type === 'void' || tile.type === 'pillar' || tile.type === 'mirror' || tile.type === 'parapet') return shields;
 
   for (const d of CARDINAL_DIRS) {
     const adj = getTile(map, tx + d.dx, ty + d.dy);
     if (!adj) continue;
-    if (adj.type === 'pillar') {
+    if (adj.type === 'pillar' || adj.type === 'mirror') {
       shields.push({ dx: d.dx, dy: d.dy, level: 'full', penalty: -40, label: 'Full Cover -40%' });
     } else if (adj.type === 'parapet') {
       shields.push({ dx: d.dx, dy: d.dy, level: 'half', penalty: -20, label: 'Half Cover -20%' });
@@ -188,7 +188,7 @@ export function traceLineOfSight(map, ax, ay, bx, by, ignoreKey = null) {
 
     const tile = getTile(map, sx, sy);
     if (!tile) return { clear: false, blockedBy: { x: sx, y: sy, type: 'void' }, reason: 'void' };
-    if (tile.type === 'pillar') return { clear: false, blockedBy: { x: sx, y: sy, type: 'pillar' }, reason: 'pillar' };
+    if (tile.type === 'pillar' || tile.type === 'mirror') return { clear: false, blockedBy: { x: sx, y: sy, type: tile.type }, reason: tile.type };
     if (tile.elev > maxEndElev + 1) return { clear: false, blockedBy: { x: sx, y: sy, type: 'cliff' }, reason: 'cliff' };
   }
   return { clear: true, blockedBy: null, reason: null };

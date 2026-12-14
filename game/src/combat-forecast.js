@@ -34,6 +34,8 @@ export function previewAttackForecast(state, attacker, targetPos, ability, fromP
   if (ability.targetMode === 'empty_tile') {
     const t = getTile(map, targetPos.x, targetPos.y);
     if (!isTileWalkable(t) || getUnitAt(units, targetPos.x, targetPos.y)) return null;
+    const lbl = ability.placesMirror ? 'Deploy Mirror Pillar' : ability.placesAmphora ? 'Lob Oil Amphora' : ability.placesPylon ? 'Deploy Pylon' : 'Vault Leap';
+    const desc = ability.placesMirror ? 'Custom Bank-Shot + Full Cover' : ability.placesAmphora ? '3x3 Explosive Oil Trap' : ability.placesPylon ? 'Ricochet + Arc Relay' : 'Evade -25% + Crossfire';
     return {
       valid: true,
       mode: 'empty_tile',
@@ -41,8 +43,8 @@ export function previewAttackForecast(state, attacker, targetPos, ability, fromP
       origin,
       targetTile: targetPos,
       hitChance: 100,
-      modifiers: [{ label: ability.placesPylon ? 'Deploy Pylon' : 'Vault Leap', delta: 100, kind: 'base' }],
-      dmgFormula: ability.placesPylon ? 'Ricochet + Arc Relay' : 'Evade -25% + Crossfire',
+      modifiers: [{ label: lbl, delta: 100, kind: 'base' }],
+      dmgFormula: desc,
       totalDamage: 0,
     };
   }
@@ -112,16 +114,22 @@ export function previewAttackForecast(state, attacker, targetPos, ability, fromP
     baseDamage += 2;
     formulaParts.push('+2 High');
   }
+  let bankBonusDmg = 0;
   if (useBankShot) {
-    const bDmg = (ability.ricochetBonusDmg ?? 3) + (attacker.bonusBankDmg || 0);
-    baseDamage += bDmg;
-    formulaParts.push(`+${bDmg} Bank`);
+    const mirrorExtra = bankCandidate?.anchorTile?.type === 'mirror' ? 1 : 0;
+    bankBonusDmg = (ability.ricochetBonusDmg ?? 3) + (attacker.bonusBankDmg || 0) + mirrorExtra;
+    baseDamage += bankBonusDmg;
+    formulaParts.push(`+${bankBonusDmg} Bank`);
   } else if (evalInfo.flanked && ability.flankBonusDmg) {
     baseDamage += ability.flankBonusDmg;
     formulaParts.push(`+${ability.flankBonusDmg} Flank`);
   } else if (evalInfo.flanked && ability.kind === 'ranged') {
     baseDamage += 1;
     formulaParts.push('+1 Flank');
+  }
+  if (target.isBoss && attacker.bonusBossDmg) {
+    baseDamage += attacker.bonusBossDmg;
+    formulaParts.push(`+${attacker.bonusBossDmg} Boss`);
   }
   if (target.statuses.marked > 0) {
     baseDamage += 2;
@@ -139,7 +147,7 @@ export function previewAttackForecast(state, attacker, targetPos, ability, fromP
 
   const chainTargets = ability.chainsSoaked ? findCobaltChainTargets(map, units, target) : [];
   const chainDmg = (ability.chainDamage || 4) + (attacker.bonusChainDmg || 0);
-  if (chainTargets.length > 0) formulaParts.push(`+${chainDmg}x${chainTargets.length} Arc`);
+  if (chainTargets.length > 0) formulaParts.push(`· +${chainDmg} Chain`);
 
   const totalDamage = baseDamage + crossfireDamage + shoveDamage;
   return {
@@ -153,6 +161,7 @@ export function previewAttackForecast(state, attacker, targetPos, ability, fromP
     modifiers,
     evalInfo,
     isBankShot: useBankShot,
+    bankBonusDmg,
     bankShot: useBankShot ? bankCandidate : null,
     directBlockedAt: useBankShot ? (directLos.blockedBy || directEval.coverSource || null) : null,
     crossfireAllies,

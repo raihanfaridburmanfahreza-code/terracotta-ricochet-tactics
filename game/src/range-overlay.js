@@ -180,19 +180,21 @@ export function drawRangeAndIntentOverlays(ctx, state, originX, originY, zoom, p
     const centerTile = getTile(map, t.cx, t.cy);
     if (centerTile) {
       const cp = gridToScreen(t.cx, t.cy, centerTile.elev, originX, originY, zoom);
-      const slot = placer.placeCentered(cp.x - hw * 0.3, cp.y + hh * 0.85, 68 * zoom, 17 * zoom, 'mortar_tag', false);
+      const tagTxt = t.label || `MORTAR -${t.damage}`;
+      const tagW = Math.max(72, tagTxt.length * 6.5 + 14) * zoom;
+      const slot = placer.placeCentered(cp.x - hw * 0.2, cp.y + hh * 0.85, tagW, 18 * zoom, 'mortar_tag', false);
       ctx.save();
-      ctx.fillStyle = 'rgba(154, 22, 34, 0.94)';
-      roundRect(ctx, slot.left, slot.top, 68 * zoom, 17 * zoom, 6);
+      ctx.fillStyle = 'rgba(154, 22, 34, 0.95)';
+      roundRect(ctx, slot.left, slot.top, tagW, 18 * zoom, 6);
       ctx.fill();
-      ctx.strokeStyle = '#FFA4AA';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#FFB2B8';
+      ctx.lineWidth = 1.3;
       ctx.stroke();
       ctx.fillStyle = '#FFF2F2';
       ctx.font = `900 ${Math.round(9.2 * zoom)}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`MORTAR -${t.damage}`, slot.x, slot.y + 0.5);
+      ctx.fillText(tagTxt, slot.x, slot.y + 0.5);
       ctx.restore();
     }
   }

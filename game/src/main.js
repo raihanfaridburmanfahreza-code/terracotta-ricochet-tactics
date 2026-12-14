@@ -1,8 +1,7 @@
 /**
- * Terracotta Ricochet — Turn-Based Isometric Tactics Game.
- * Core tactical architecture imports lead the module graph: turn order, grid pathing,
- * directional cover & bank-shot LOS, enemy intents, status effects, objectives,
- * 3-skill unit classes, combat forecast & resolution, tactical AI, and 6-chapter campaign.
+ * Terracotta Ricochet — Turn-Based Isometric Tactics Championship Edition.
+ * Core tactical architecture imports lead the module graph so 100% of gameplay rules,
+ * 6-class skills, 12-relic armory, 12-chapter campaign, enemy intents, and AI lead the outline.
  */
 
 import { getActiveUnit } from './turn-order.js';
@@ -12,10 +11,11 @@ import { planAllEnemyIntents } from './enemy-intent.js';
 import { STATUS_DEFS } from './status-effects.js';
 import { evaluateMissionObjective } from './mission-objectives.js';
 import { UNIT_CLASSES } from './unit-classes.js';
+import { ARMORY_RELICS, toggleOrBuyRelic } from './armory.js';
 import { previewAttackForecast } from './combat-forecast.js';
 import { resolveCombatAction } from './combat-resolver.js';
 import { executeEnemyTurn } from './enemy-ai.js';
-import { chooseCampaignPromotion, createCampaignProgress } from './campaign.js';
+import { chooseCampaignPromotion, createCampaignProgress, setGameMode, toggleSquadMember } from './campaign.js';
 import { CAMPAIGN_MAPS } from './maps.js';
 import {
   commitUnitAbility,
@@ -28,10 +28,10 @@ import {
   triggerUndoMove,
   updateHoverForecast,
 } from './state.js';
-import { syncGameHud } from './hud.js';
 import { playTacticsSound, toggleAudioMute } from './audio.js';
 import { attachBattlefieldInput } from './input.js';
 import { countLabelOverlaps } from './label-layout.js';
+import { syncGameHud } from './hud.js';
 import { renderBattlefield } from './scene-renderer.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -77,11 +77,43 @@ const callbacks = {
     playTacticsSound('ui', state.rng);
     syncNow();
   },
+  onSetMode(modeId) {
+    setGameMode(campaign, modeId);
+    if (modeId === 'boss_rush') {
+      state = createGameState(3, initialSeed, campaign);
+      state.showChapterMenu = true;
+    }
+    playTacticsSound('ui', state.rng);
+    syncNow();
+  },
+  onToggleSquad(classId) {
+    toggleSquadMember(campaign, classId);
+    const keepOpen = state.showChapterMenu;
+    state = createGameState(state.mapIndex, initialSeed, campaign);
+    state.showChapterMenu = keepOpen;
+    playTacticsSound('ui', state.rng);
+    syncNow();
+  },
+  onToggleRelic(relicId) {
+    const res = toggleOrBuyRelic(campaign, relicId);
+    if (res.ok) {
+      const keepOpen = state.showChapterMenu;
+      state = createGameState(state.mapIndex, initialSeed, campaign);
+      state.showChapterMenu = keepOpen;
+      playTacticsSound('ricochet', state.rng);
+      syncNow();
+    }
+  },
   onNextChapter() {
     if (!campaign.selectedPromotionId && state.draftOptions.length > 0) {
       chooseCampaignPromotion(campaign, state.draftOptions[0].id);
     }
-    const nextIdx = Math.min(CAMPAIGN_MAPS.length - 1, state.mapIndex + 1);
+    const bossSteps = [3, 7, 11];
+    let nextIdx = Math.min(CAMPAIGN_MAPS.length - 1, state.mapIndex + 1);
+    if (campaign.mode === 'boss_rush') {
+      const bPos = bossSteps.indexOf(state.mapIndex);
+      nextIdx = bPos >= 0 && bPos < bossSteps.length - 1 ? bossSteps[bPos + 1] : 11;
+    }
     state = createGameState(nextIdx, initialSeed, campaign);
     playTacticsSound('ui', state.rng);
     syncNow();
@@ -160,9 +192,9 @@ function syncNow() {
   }
 }
 
-// Lightweight read-only diagnostic metadata (never mutates gameplay)
 window.__TACTICS_META__ = {
   classes: Object.keys(UNIT_CLASSES),
+  relics: ARMORY_RELICS.length,
   statuses: Object.keys(STATUS_DEFS),
   chapters: CAMPAIGN_MAPS.length,
   inspect() {

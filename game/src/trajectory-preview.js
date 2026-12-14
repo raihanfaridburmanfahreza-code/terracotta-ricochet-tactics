@@ -85,7 +85,12 @@ export function drawTrajectoryPreviews(ctx, state, originX, originY, zoom, place
     const aTile = getTile(map, anchor.x, anchor.y);
     const bp = forecast.bankShot.bouncePos;
     const p1 = gridToScreen(bp.x, bp.y, aTile?.elev ?? 0, originX, originY, zoom);
-    const mid = { x: p1.x, y: p1.y - 38 * zoom };
+    const mid = { x: p1.x - 4 * zoom, y: p1.y - 45 * zoom };
+
+    // Stop Bank Shot arrowhead 14px before target chest so tip never touches HP bar!
+    const bAng = Math.atan2(end.y - mid.y, end.x - mid.x);
+    const tipX = end.x - Math.cos(bAng) * 14 * zoom;
+    const tipY = end.y - Math.sin(bAng) * 14 * zoom;
 
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -94,7 +99,7 @@ export function drawTrajectoryPreviews(ctx, state, originX, originY, zoom, place
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(mid.x, mid.y);
-    ctx.lineTo(end.x, end.y);
+    ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
     ctx.strokeStyle = '#F7BC2E';
@@ -108,7 +113,7 @@ export function drawTrajectoryPreviews(ctx, state, originX, originY, zoom, place
     ctx.stroke();
     ctx.setLineDash([]);
 
-    drawArrowHead(ctx, mid.x, mid.y, end.x, end.y, '#FFE470', 11.5 * zoom);
+    drawArrowHead(ctx, mid.x, mid.y, tipX, tipY, '#FFE470', 11.5 * zoom);
 
     const sparkR = (12 + Math.sin(time * 9) * 2.2) * zoom;
     ctx.fillStyle = '#FFE46B';
@@ -118,7 +123,8 @@ export function drawTrajectoryPreviews(ctx, state, originX, originY, zoom, place
     ctx.fill();
     ctx.stroke();
 
-    drawPlacedPill(ctx, mid.x, mid.y - 28 * zoom, 'BANK SHOT +3', '#1C1204', '#FFD957', zoom, placer, true);
+    const bBonus = forecast.bankBonusDmg || 3;
+    drawPlacedPill(ctx, mid.x, mid.y - 26 * zoom, `BANK SHOT +${bBonus}`, '#1C1204', '#FFD957', zoom, placer, true);
   } else if (forecast.mode === 'unit' || forecast.mode === 'amphora') {
     ctx.strokeStyle = 'rgba(20, 14, 8, 0.72)';
     ctx.lineWidth = 5.4;
@@ -197,27 +203,18 @@ export function drawFloatingDamageForecast(ctx, state, canvasW, originX, originY
   const tile = getTile(map, forecast.targetTile.x, forecast.targetTile.y);
   if (!tile) return;
 
-  const anchor = gridToScreen(forecast.targetTile.x, forecast.targetTile.y, tile.elev, originX, originY, zoom);
-  const cardW = 250;
+  const cardW = 254;
   const modRows = Math.min(4, forecast.modifiers?.length || 1);
-  const cardH = 104 + modRows * 16;
+  const cardH = 122 + modRows * 16;
   const x = canvasW - cardW - 12;
   const y = 68;
 
   ctx.save();
-  ctx.strokeStyle = forecast.isBankShot ? 'rgba(255, 218, 88, 0.72)' : 'rgba(98, 204, 255, 0.62)';
-  ctx.lineWidth = 1.8;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(x, y + 36);
-  ctx.lineTo(anchor.x + 20, anchor.y - 30 * zoom);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.fillStyle = 'rgba(11, 18, 34, 0.94)';
+  // Warm Mediterranean bronze-espresso forecast glass (no stray yellow connector line across board!)
+  ctx.fillStyle = 'rgba(34, 22, 16, 0.94)';
   roundRect(ctx, x, y, cardW, cardH, 11);
   ctx.fill();
-  ctx.strokeStyle = forecast.isBankShot ? '#FFD957' : forecast.isLethal ? '#FF755C' : '#65C8FF';
+  ctx.strokeStyle = forecast.isBankShot ? '#F5C45A' : forecast.isLethal ? '#FF7B5C' : '#E8B86A';
   ctx.lineWidth = 2;
   ctx.stroke();
 
@@ -280,14 +277,18 @@ export function drawFloatingDamageForecast(ctx, state, canvasW, originX, originY
   ctx.textAlign = 'center';
   ctx.fillText(forecast.dmgFormula || `${forecast.totalDamage} DMG`, x + cardW * 0.5, y + 73);
 
-  let ry = y + 94;
+  let ry = y + 104;
+  ctx.font = '800 8.5px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#E6B96E';
+  ctx.fillText('WHY THESE NUMBERS', x + 12, y + 90);
   ctx.font = '600 10.5px system-ui, sans-serif';
   for (const mod of (forecast.modifiers || []).slice(0, 4)) {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#C7D8EB';
+    ctx.fillStyle = '#F5E7D2';
     ctx.fillText(mod.label, x + 12, ry);
     ctx.textAlign = 'right';
-    ctx.fillStyle = mod.kind === 'neg' ? '#FF7F70' : mod.kind === 'combo' ? '#FFD757' : '#73F2B3';
+    ctx.fillStyle = mod.kind === 'neg' ? '#FF8070' : mod.kind === 'combo' ? '#FFE066' : '#7BF5B8';
     const sign = mod.kind === 'base' ? '' : mod.delta > 0 ? '+' : '';
     ctx.fillText(`${sign}${mod.delta}%`, x + cardW - 12, ry);
     ry += 16;

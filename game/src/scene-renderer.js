@@ -44,10 +44,23 @@ export function renderBattlefield(ctx, state, width, height) {
     }
   }
 
-  drawRangeAndIntentOverlays(ctx, state, originX, originY, zoom, placer);
-
   const activeUnit = getActiveUnit(state);
   const activeAnchor = forecast?.isBankShot ? forecast.bankShot?.anchorTile : null;
+
+  // Pre-compute unit screen positions & reserve unit badge slots FIRST so enemy intent pills
+  // route cleanly around unit nameplates and pedestal SOAK/MARK/GUARD status badges!
+  const unitPositions = [];
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    const tile = getTile(map, Math.round(u.anim.renderX), Math.round(u.anim.renderY));
+    const p = gridToScreen(u.anim.renderX, u.anim.renderY, tile?.elev ?? 0, originX, originY, zoom);
+    const cy = p.y + (tile?.type === 'canal' ? 7 * zoom : 0);
+    unitPositions.push({ unit: u, cx: p.x, cy });
+  }
+  const badgeLayouts = reserveUnitBadgeSlots(ctx, unitPositions, zoom, activeUnit?.id, forecast, placer);
+
+  drawRangeAndIntentOverlays(ctx, state, originX, originY, zoom, placer);
+
   const renderables = [];
 
   for (let y = 0; y < map.height; y++) {
@@ -56,6 +69,7 @@ export function renderBattlefield(ctx, state, width, height) {
       if (!tile || tile.type === 'void') continue;
       if (
         tile.type === 'pillar' ||
+        tile.type === 'mirror' ||
         tile.type === 'parapet' ||
         tile.type === 'amphora' ||
         tile.type === 'olive' ||
@@ -65,14 +79,12 @@ export function renderBattlefield(ctx, state, width, height) {
       }
     }
   }
-  for (const u of units) {
-    if (u.hp <= 0) continue;
-    renderables.push({ kind: 'unit', depth: u.anim.renderX + u.anim.renderY + 0.35, unit: u });
+  for (const up of unitPositions) {
+    renderables.push({ kind: 'unit', depth: up.unit.anim.renderX + up.unit.anim.renderY + 0.35, up });
   }
   renderables.sort((a, b) => a.depth - b.depth);
 
   // Pass 1: Draw all props & layered character miniatures in true depth order
-  const unitPositions = [];
   for (const item of renderables) {
     if (item.kind === 'prop') {
       const t = item.tile;
@@ -80,18 +92,12 @@ export function renderBattlefield(ctx, state, width, height) {
       const isAnchor = Boolean(activeAnchor && activeAnchor.x === t.x && activeAnchor.y === t.y);
       drawArchitecturalProp(ctx, t, p.x, p.y, zoom, isAnchor, map.palette, time);
     } else {
-      const u = item.unit;
-      const tile = getTile(map, Math.round(u.anim.renderX), Math.round(u.anim.renderY));
-      const p = gridToScreen(u.anim.renderX, u.anim.renderY, tile?.elev ?? 0, originX, originY, zoom);
-      const cy = p.y + (tile?.type === 'canal' ? 7 * zoom : 0);
-      drawLayeredUnitMiniature(ctx, u, p.x, cy, zoom, activeUnit?.id === u.id, time);
-      unitPositions.push({ unit: u, cx: p.x, cy });
+      const { unit: u, cx, cy } = item.up;
+      drawLayeredUnitMiniature(ctx, u, cx, cy, zoom, activeUnit?.id === u.id, time);
     }
   }
 
-  // Pass 2: Reserve unit badge slots FIRST (prevents eviction), paint trajectories BEHIND badges,
-  // then paint unit badges OVER trajectories so no beam ever slices through unit text!
-  const badgeLayouts = reserveUnitBadgeSlots(ctx, unitPositions, zoom, activeUnit?.id, forecast, placer);
+  // Pass 2: Paint trajectories BEHIND badges, then paint unit badges OVER trajectories!
   drawTrajectoryPreviews(ctx, state, originX, originY, zoom, placer);
   for (const layout of badgeLayouts) {
     drawUnitHudBadges(ctx, layout, zoom, forecast, time);

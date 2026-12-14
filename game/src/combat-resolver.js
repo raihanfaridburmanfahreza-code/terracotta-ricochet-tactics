@@ -26,21 +26,45 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
   if (forecast.mode === 'self_aura') {
     attacker.guarding = true;
     attacker.hp = Math.min(attacker.maxHp, attacker.hp + (ability.healAmount || 3));
+    if (ability.grantsEvade) applyStatusEffect(attacker, 'evasive', 2);
     for (const ally of state.units) {
       if (ally.hp > 0 && ally.team === attacker.team && manhattan(ally.x, ally.y, attacker.x, attacker.y) <= 1) {
         ally.guarding = true;
+        if (ability.grantsEvade) applyStatusEffect(ally, 'evasive', 2);
       }
     }
-    pushCallout(attacker.x, attacker.y, `PHALANX GUARD +${ability.healAmount} HP`, '#7CE8FF', 1.6);
-    pushLog(`${attacker.name} activates Phalanx Brace (+${ability.healAmount} HP, adjacent Guard aura).`, 'combo');
+    if (attacker.battleStats) attacker.battleStats.combos += 1;
+    pushCallout(attacker.x, attacker.y, ability.grantsEvade ? 'REFRACT WARD · EVADE' : `PHALANX GUARD +${ability.healAmount} HP`, '#7CE8FF', 1.6);
+    pushLog(`${attacker.name} activates ${ability.name} (+${ability.healAmount} HP, Guard aura).`, 'combo');
     onSound('ui');
     return { ok: true, forecast, hit: true };
   }
 
   if (forecast.mode === 'empty_tile') {
+    if (ability.placesMirror) {
+      const tile = getTile(state.map, targetPos.x, targetPos.y);
+      if (tile) tile.type = 'mirror';
+      if (attacker.battleStats) attacker.battleStats.combos += 1;
+      state.stats.combosTriggered += 1;
+      pushCallout(targetPos.x, targetPos.y, 'MIRROR PILLAR RAISED!', '#FFE866', 1.7);
+      pushLog(`${attacker.name} deploys a Solar Mirror Pillar at (${targetPos.x},${targetPos.y}) for custom Bank Shots!`, 'combo');
+      onSound('ricochet');
+      return { ok: true, forecast, hit: true };
+    }
+    if (ability.placesAmphora) {
+      const tile = getTile(state.map, targetPos.x, targetPos.y);
+      if (tile) tile.type = 'amphora';
+      if (attacker.battleStats) attacker.battleStats.combos += 1;
+      state.stats.combosTriggered += 1;
+      pushCallout(targetPos.x, targetPos.y, 'OIL AMPHORA PRIMED!', '#FFAE42', 1.7);
+      pushLog(`${attacker.name} lobs a fresh Oil Amphora onto (${targetPos.x},${targetPos.y})!`, 'combo');
+      onSound('shove');
+      return { ok: true, forecast, hit: true };
+    }
     if (ability.placesPylon) {
       const tile = getTile(state.map, targetPos.x, targetPos.y);
       if (tile) tile.type = 'pylon';
+      if (attacker.battleStats) attacker.battleStats.combos += 1;
       pushCallout(targetPos.x, targetPos.y, 'BRASS PYLON DEPLOYED', '#FFD95C', 1.6);
       pushLog(`${attacker.name} drops a Conductive Brass Pylon at (${targetPos.x},${targetPos.y}).`, 'combo');
       onSound('ricochet');
@@ -95,7 +119,7 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
     });
     onSound(forecast.isBankShot ? 'ricochet' : 'hit');
     addTrauma(0.55);
-    detonateAmphoraAt(state, targetPos.x, targetPos.y, pushLog, pushCallout);
+    detonateAmphoraAt(state, targetPos.x, targetPos.y, pushLog, pushCallout, attacker);
     return { ok: true, forecast, hit: true };
   }
 
@@ -140,10 +164,18 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
     addTrauma(0.28);
   }
 
+  const wasAlive = target.hp > 0;
   target.hp = Math.max(0, target.hp - forecast.baseDamage);
   target.anim.flash = 1;
   target.anim.squashY = 0.84;
-  if (attacker.team === 'player') state.stats.damageDealt += forecast.baseDamage;
+  if (attacker.team === 'player') {
+    state.stats.damageDealt += forecast.baseDamage;
+    if (attacker.battleStats) {
+      attacker.battleStats.damage += forecast.baseDamage;
+      if (wasAlive && target.hp <= 0) attacker.battleStats.kills += 1;
+      if (forecast.isBankShot) attacker.battleStats.combos += 1;
+    }
+  }
 
   if (ability.stripsGuard) target.guarding = false;
   if (ability.appliesPin) applyStatusEffect(target, 'pinned', 2);
@@ -164,8 +196,26 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
   }
 
   if (forecast.shoveInfo && target.hp > 0) {
+    const preShoveAlive = target.hp > 0;
     const shoveEvents = executeShieldShove(state, target, forecast.shoveInfo);
-    if (forecast.shoveInfo.bonusDmg > 0) state.stats.shoveSlams += 1;
+    if (forecast.shoveInfo.bonusDmg > 0) {
+      state.stats.shoveSlams += 1;
+      if (attacker.battleStats) {
+        attacker.battleStats.damage += forecast.shoveInfo.bonusDmg;
+        attacker.battleStats.combos += 1;
+        if (preShoveAlive && target.hp <= 0) attacker.battleStats.kills += 1;
+      }
+    }
+    if (ability.splashShove) {
+      for (const foe of state.units) {
+        if (foe.hp > 0 && foe.team !== attacker.team && foe.id !== target.id && manhattan(foe.x, foe.y, target.x, target.y) <= 1) {
+          foe.hp = Math.max(0, foe.hp - 2);
+          foe.anim.flash = 1;
+          if (attacker.battleStats) attacker.battleStats.damage += 2;
+          pushCallout(foe.x, foe.y, 'SHOCKWAVE -2', '#FFAE42', 1.3);
+        }
+      }
+    }
     for (const ev of shoveEvents) {
       if (ev.type === 'shove_bonus') {
         pushCallout(target.x, target.y, ev.label, '#FFB047', 1.8, ev.big);
@@ -175,7 +225,7 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
         pushCallout(ev.target.x, ev.target.y, ev.label, '#FFB047', 1.4);
       } else if (ev.type === 'detonate_amphora') {
         addTrauma(0.65);
-        detonateAmphoraAt(state, ev.x, ev.y, pushLog, pushCallout);
+        detonateAmphoraAt(state, ev.x, ev.y, pushLog, pushCallout, attacker);
       }
     }
     if (forecast.shoveInfo.moved && target.hp > 0) {
@@ -199,7 +249,13 @@ export function resolveCombatAction(state, attacker, targetPos, ability, rng, ca
       ally.crossfireReady = false;
       state.stats.crossfires += 1;
       state.stats.damageDealt += forecast.cfPerAlly;
+      const cfPre = target.hp > 0;
       target.hp = Math.max(0, target.hp - forecast.cfPerAlly);
+      if (ally.battleStats) {
+        ally.battleStats.damage += forecast.cfPerAlly;
+        ally.battleStats.combos += 1;
+        if (cfPre && target.hp <= 0) ally.battleStats.kills += 1;
+      }
       target.anim.flash = 1;
       state.vfx.push({ kind: 'crossfire', from: { x: ally.x, y: ally.y }, to: { x: target.x, y: target.y }, color: '#54F7DC', age: 0, duration: 0.72 });
       pushCallout(target.x, target.y, target.hp <= 0 ? `CROSSFIRE -${forecast.cfPerAlly} KO!` : `CROSSFIRE -${forecast.cfPerAlly}!`, '#5DF7DC', 1.45);
@@ -289,25 +345,32 @@ export function executeGrappleSwap(state, attacker, target) {
   return { pulledTo: { x: target.x, y: target.y } };
 }
 
-export function detonateAmphoraAt(state, x, y, pushLog, pushCallout) {
+export function detonateAmphoraAt(state, x, y, pushLog, pushCallout, sourceUnit = null) {
   const tile = getTile(state.map, x, y);
   if (!tile || tile.type !== 'amphora') return;
   tile.type = 'stone';
   tile.scorched = true;
   state.stats.shoveSlams += 1;
   state.stats.combosTriggered += 1;
+  if (sourceUnit?.battleStats) sourceUnit.battleStats.combos += 1;
+  const blastDmg = 4 + (sourceUnit?.bonusAmphoraDmg || 0);
   state.vfx.push({ kind: 'explosion', x, y, age: 0, duration: 0.78 });
-  pushCallout(x, y, 'OIL BLAST! +4', '#FF9838', 1.6);
+  pushCallout(x, y, `OIL BLAST! +${blastDmg}`, '#FF9838', 1.6);
 
   for (let dy = -1; dy <= 1; dy++) {
     for (let dx = -1; dx <= 1; dx++) {
       const u = getUnitAt(state.units, x + dx, y + dy);
       if (!u) continue;
-      u.hp = Math.max(0, u.hp - 4);
-      state.stats.damageDealt += 4;
+      const pre = u.hp > 0;
+      u.hp = Math.max(0, u.hp - blastDmg);
+      state.stats.damageDealt += blastDmg;
+      if (sourceUnit?.battleStats && u.team !== sourceUnit.team) {
+        sourceUnit.battleStats.damage += blastDmg;
+        if (pre && u.hp <= 0) sourceUnit.battleStats.kills += 1;
+      }
       u.anim.flash = 1;
-      pushCallout(u.x, u.y, u.hp <= 0 ? '-4 KO!' : '-4 BLAST', '#FF6B3D', 1.35);
-      pushLog(`Oil Amphora blasts ${u.name} for 4 DMG${u.hp <= 0 ? ' (KO!)' : ''}`, 'combo');
+      pushCallout(u.x, u.y, u.hp <= 0 ? `-${blastDmg} KO!` : `-${blastDmg} BLAST`, '#FF6B3D', 1.35);
+      pushLog(`Oil Amphora blasts ${u.name} for ${blastDmg} DMG${u.hp <= 0 ? ' (KO!)' : ''}`, 'combo');
     }
   }
 }

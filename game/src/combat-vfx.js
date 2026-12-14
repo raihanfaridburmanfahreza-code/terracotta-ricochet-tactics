@@ -68,24 +68,33 @@ export function drawCombatVfxAndCallouts(ctx, state, originX, originY, zoom, pla
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
     const isMiss = c.text.startsWith('MISS');
-    const fontSize = isMiss ? 14.5 : c.big ? 13 : 11.8;
+    const fontSize = isMiss ? 14 : c.big ? 13 : 11.8;
     ctx.font = `900 ${Math.round(fontSize * zoom)}px system-ui, sans-serif`;
     const padX = isMiss ? 14 : 9;
-    const tw = ctx.measureText(c.text).width + padX * 2;
-    const th = isMiss ? 30 : 21;
-    const desiredY = p.y - (isMiss ? 114 : 84) * zoom + c.dy;
+    const tw = Math.max(isMiss ? 220 : 0, ctx.measureText(c.text).width + padX * 2);
+    const th = isMiss ? 40 : 21;
+    const desiredY = p.y - (isMiss ? 118 : 84) * zoom + c.dy;
 
     const slot = placer.placeCentered(p.x, desiredY, tw, th, isMiss ? 'miss_callout' : 'callout', true);
-    ctx.fillStyle = isMiss ? 'rgba(30, 12, 8, 0.96)' : 'rgba(11, 18, 32, 0.92)';
+    ctx.fillStyle = isMiss ? 'rgba(38, 16, 10, 0.96)' : 'rgba(28, 18, 14, 0.92)';
     roundRect(ctx, slot.left, slot.top, tw, th, 8);
     ctx.fill();
     ctx.strokeStyle = c.color;
     ctx.lineWidth = isMiss ? 2.2 : 1.6;
     ctx.stroke();
-    ctx.fillStyle = c.color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(c.text, slot.x, slot.y + 0.5);
+    if (isMiss) {
+      ctx.fillStyle = '#FF9C8A';
+      ctx.font = `900 ${Math.round(9 * zoom)}px system-ui, sans-serif`;
+      ctx.fillText('WHY THE SHOT MISSED', slot.x, slot.top + 11 * zoom);
+      ctx.fillStyle = c.color;
+      ctx.font = `900 ${Math.round(fontSize * zoom)}px system-ui, sans-serif`;
+      ctx.fillText(c.text, slot.x, slot.top + 27 * zoom);
+    } else {
+      ctx.fillStyle = c.color;
+      ctx.fillText(c.text, slot.x, slot.y + 0.5);
+    }
     ctx.restore();
   }
 }

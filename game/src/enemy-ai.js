@@ -29,7 +29,7 @@ export function chooseEnemyTacticalAction(state, enemy) {
       continue;
     }
 
-    let bestAttackScore = -12;
+    let bestAttackScore = -28;
     let bestTarget = null;
     for (const p of players) {
       const fc = previewAttackForecast(state, enemy, { x: p.x, y: p.y }, ability, dest);

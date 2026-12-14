@@ -17,13 +17,13 @@ import { computeEnemyThreatTiles, planAllEnemyIntents } from './enemy-intent.js'
 import { previewAttackForecast } from './combat-forecast.js';
 import { resolveCombatAction, triggerOverwatchIfEntered } from './combat-resolver.js';
 import { evaluateMissionObjective } from './mission-objectives.js';
-import { createCampaignProgress, getDraftOptionsForChapter, recordChapterVictory } from './campaign.js';
+import { buildSquadBattleReport, createCampaignProgress, getDraftOptionsForChapter, recordChapterVictory } from './campaign.js';
 import { createBattleMap } from './maps.js';
 import { executeEnemyTurn } from './enemy-ai.js';
 
 export function createGameState(mapIndex = 0, seed = 1, existingCampaign = null) {
   const campaign = existingCampaign || createCampaignProgress();
-  const { meta, map, units, initialTelegraphs } = createBattleMap(mapIndex, campaign.activePromotions);
+  const { meta, map, units, initialTelegraphs } = createBattleMap(mapIndex, campaign.activePromotions, campaign);
   const rng = createSeededRng(seed + mapIndex * 97);
 
   const state = {
@@ -52,6 +52,7 @@ export function createGameState(mapIndex = 0, seed = 1, existingCampaign = null)
     combatLog: [],
     banner: { text: `CH.${meta.chapter} · ${meta.name.toUpperCase()}`, sub: meta.hint, timer: 2.2 },
     outcome: null,
+    battleReport: null,
     draftOptions: [],
     showHelp: false,
     showChapterMenu: false,
@@ -177,7 +178,10 @@ export function endCurrentUnitTurn(state, onSound = null) {
     state.attackRange = new Map();
   } else {
     state.enemyTurnTimer = 0;
-    state.banner = { text: `${nextUnit.name.toUpperCase()} · ${nextUnit.role.toUpperCase()}`, sub: '[1-3] Skills · [T] Threat · [Z] Undo · [Space] End', timer: 1.2 };
+    const hasMiss = state.callouts.some((c) => c.text.startsWith('MISS'));
+    state.banner = hasMiss
+      ? null
+      : { text: `${nextUnit.name.toUpperCase()} · ${nextUnit.role.toUpperCase()}`, sub: '[1-3] Skills · [T] Threat · [Z] Undo · [Space] End', timer: 1.2 };
     recomputeActiveOverlays(state);
   }
 }
@@ -336,6 +340,7 @@ export function toggleThreatZone(state) {
 }
 
 export function triggerUndoMove(state, onSound = null) {
+  if (state.campaign?.mode === 'ironman') return false;
   if (undoLastMove(state)) {
     if (onSound) onSound('ui', state.rng);
     planAllEnemyIntents(state);
@@ -386,6 +391,7 @@ export function checkAndHandleEnd(state, onSound = null) {
     state.moveRange = new Map();
     state.attackRange = new Map();
     state.forecast = null;
+    state.battleReport = buildSquadBattleReport(state, verdict);
     if (verdict.outcome === 'victory') {
       recordChapterVictory(state.campaign, state.mapIndex, verdict.stars);
       state.draftOptions = getDraftOptionsForChapter(state.campaign, state.mapIndex);
