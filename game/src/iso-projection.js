@@ -1,11 +1,12 @@
 /**
- * Isometric projection math, board framing, screen-to-grid picking, and shared geometry helpers.
+ * Isometric projection math, camera shake framing, screen-to-grid tile picking,
+ * and shared canvas geometry primitives.
  */
 
 export const TILE_W = 94;
 export const TILE_H = 47;
-export const ELEV_H = 23;
-export const PLINTH_H = 19;
+export const ELEV_H = 24;
+export const PLINTH_H = 22;
 
 export function getBoardOrigin(canvasW, canvasH, map, camera) {
   const halfW = TILE_W * 0.5;
@@ -13,15 +14,16 @@ export function getBoardOrigin(canvasW, canvasH, map, camera) {
   const minIsoX = -(map.height - 1) * halfW;
   const maxIsoX = (map.width - 1) * halfW;
   const maxIsoY = (map.width + map.height - 2) * halfH;
-  const originX = canvasW * 0.5 - (minIsoX + maxIsoX) * 0.5 - 12 + (camera?.x || 0);
-  const originY = canvasH * 0.5 - maxIsoY * 0.5 + 16 + (camera?.y || 0);
+  const originX = canvasW * 0.5 - (minIsoX + maxIsoX) * 0.5 - 38 + (camera?.x || 0) + (camera?.shakeX || 0);
+  const originY = canvasH * 0.5 - maxIsoY * 0.5 + 16 + (camera?.y || 0) + (camera?.shakeY || 0);
   return { originX, originY };
 }
 
 export function gridToScreen(gx, gy, elev, originX, originY, zoom = 1) {
-  const sx = originX + (gx - gy) * (TILE_W * 0.5) * zoom;
-  const sy = originY + (gx + gy) * (TILE_H * 0.5) * zoom - elev * ELEV_H * zoom;
-  return { x: sx, y: sy };
+  return {
+    x: originX + (gx - gy) * (TILE_W * 0.5) * zoom,
+    y: originY + (gx + gy) * (TILE_H * 0.5) * zoom - elev * ELEV_H * zoom,
+  };
 }
 
 export function pickTileAtScreen(px, py, canvasW, canvasH, map, camera) {
@@ -66,8 +68,4 @@ export function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
-}
-
-export function rectsOverlap(a, b) {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 const GAME_ROOT = resolve(fileURLToPath(new URL('./game', import.meta.url)));
 const args = process.argv.slice(2);
 const portIdx = args.indexOf('--port');
-const parsedPort = portIdx >= 0 ? Number(args[portIdx + 1]) : 8092;
-const PORT = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536 ? parsedPort : 8092;
+const parsedPort = portIdx >= 0 ? Number(args[portIdx + 1]) : 8095;
+const PORT = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536 ? parsedPort : 8095;
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -45,5 +45,5 @@ createServer((req, res) => {
     res.writeHead(404).end('not found');
   }
 }).listen(PORT, '127.0.0.1', () => {
-  console.log(`Terracotta Ricochet v2 serving game/ at http://127.0.0.1:${PORT}`);
+  console.log(`Terracotta Ricochet v3 serving game/ at http://127.0.0.1:${PORT}`);
 });

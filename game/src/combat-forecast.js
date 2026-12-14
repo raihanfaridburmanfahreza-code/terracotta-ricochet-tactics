@@ -1,59 +1,62 @@
 /**
- * Pure read-only combat forecasting: live damage math, hit-chance modifier breakdowns,
- * Crossfire assist detection, shove/chain previews, and explicit miss-reason explanations.
+ * Pure read-only combat forecasting: itemized hit-chance & damage math,
+ * Friendly-Fire Shove redirection previews, Cobalt Chain-Arc detection,
+ * and explicit miss-roll audit strings ("MISS! Rolled 76 > 60% · Pillar Cover -40%").
  */
 
-import {
-  evaluateElevationAndCover,
-  findRicochetBankShots,
-  getTile,
-  getUnitAt,
-  isTileWalkable,
-  manhattan,
-  traceLineOfSight,
-} from './grid-rules.js';
+import { getTile, getUnitAt, isTileWalkable, manhattan } from './grid-rules.js';
+import { evaluateElevationAndCover, findRicochetBankShots, traceLineOfSight } from './cover-los.js';
+import { findFriendlyFireRedirect } from './enemy-intent.js';
 
-export function previewAttackForecast(map, units, attacker, targetPos, ability, fromPos = null) {
+export function previewAttackForecast(state, attacker, targetPos, ability, fromPos = null) {
+  const { map, units } = state;
   const origin = fromPos || { x: attacker.x, y: attacker.y };
   const originTile = getTile(map, origin.x, origin.y);
   const elevBonus = ability.kind === 'ranged' && (originTile?.elev ?? 0) >= 1 ? 1 : 0;
-  const maxR = ability.maxRange + elevBonus;
+  const maxR = ability.maxRange + elevBonus + (attacker.bonusRange || 0);
   const dist = manhattan(origin.x, origin.y, targetPos.x, targetPos.y);
   if (dist < ability.minRange || dist > maxR) return null;
 
-  if (ability.targetMode === 'ground_aoe') {
-    const affected = [];
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const u = getUnitAt(units, targetPos.x + dx, targetPos.y + dy);
-        if (u && u.team !== attacker.team) affected.push(u);
-      }
-    }
+  if (ability.targetMode === 'self_aura') {
     return {
       valid: true,
-      mode: 'ground_aoe',
+      mode: 'self_aura',
+      ability,
+      origin,
+      targetTile: origin,
+      hitChance: 100,
+      modifiers: [{ label: 'Phalanx Brace', delta: 100, kind: 'base' }],
+      dmgFormula: `+${ability.healAmount} HP · Guard Aura`,
+      totalDamage: 0,
+    };
+  }
+
+  if (ability.targetMode === 'empty_tile') {
+    const t = getTile(map, targetPos.x, targetPos.y);
+    if (!isTileWalkable(t) || getUnitAt(units, targetPos.x, targetPos.y)) return null;
+    return {
+      valid: true,
+      mode: 'empty_tile',
       ability,
       origin,
       targetTile: targetPos,
       hitChance: 100,
-      modifiers: [{ label: 'Lobbed Splash', delta: 100, kind: 'base' }],
-      dmgFormula: `${ability.damage} Splash + SOAK`,
-      totalDamage: ability.damage,
-      affectedUnits: affected,
-      isLethal: affected.some((u) => u.hp <= ability.damage),
+      modifiers: [{ label: ability.placesPylon ? 'Deploy Pylon' : 'Vault Leap', delta: 100, kind: 'base' }],
+      dmgFormula: ability.placesPylon ? 'Ricochet + Arc Relay' : 'Evade -25% + Crossfire',
+      totalDamage: 0,
     };
   }
 
-  if (ability.targetMode === 'overwatch') {
+  if (ability.targetMode === 'ground_aoe' || ability.targetMode === 'overwatch') {
     return {
       valid: true,
-      mode: 'overwatch',
+      mode: ability.targetMode,
       ability,
       origin,
       targetTile: targetPos,
       hitChance: ability.baseHit,
-      modifiers: [{ label: 'Overwatch Ambush', delta: ability.baseHit, kind: 'base' }],
-      dmgFormula: `${ability.damage} Auto-Fire`,
+      modifiers: [{ label: ability.targetMode === 'overwatch' ? 'Overwatch Ambush' : 'Lobbed 3x3 Splash', delta: ability.baseHit, kind: 'base' }],
+      dmgFormula: ability.targetMode === 'overwatch' ? `${ability.damage} Auto-Fire` : `${ability.damage} Splash + SOAK`,
       totalDamage: ability.damage,
     };
   }
@@ -63,13 +66,6 @@ export function previewAttackForecast(map, units, attacker, targetPos, ability, 
     const directLos = traceLineOfSight(map, origin.x, origin.y, targetPos.x, targetPos.y);
     const bankShot = ability.supportsRicochet ? findRicochetBankShots(map, units, origin, targetPos, maxR) : null;
     if (!directLos.clear && !bankShot) return null;
-    const blastUnits = [];
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const u = getUnitAt(units, targetPos.x + dx, targetPos.y + dy);
-        if (u) blastUnits.push(u);
-      }
-    }
     return {
       valid: true,
       mode: 'amphora',
@@ -80,10 +76,9 @@ export function previewAttackForecast(map, units, attacker, targetPos, ability, 
       modifiers: [{ label: 'Oil Amphora Detonation', delta: 100, kind: 'combo' }],
       dmgFormula: '4 Oil Blast (3x3 AoE)',
       totalDamage: 4,
-      affectedUnits: blastUnits,
       isBankShot: Boolean(bankShot && !directLos.clear),
       bankShot: !directLos.clear ? bankShot : null,
-      isLethal: blastUnits.some((u) => u.team === 'enemy' && u.hp <= 4),
+      isLethal: false,
     };
   }
 
@@ -118,7 +113,7 @@ export function previewAttackForecast(map, units, attacker, targetPos, ability, 
     formulaParts.push('+2 High');
   }
   if (useBankShot) {
-    const bDmg = ability.ricochetBonusDmg ?? 3;
+    const bDmg = (ability.ricochetBonusDmg ?? 3) + (attacker.bonusBankDmg || 0);
     baseDamage += bDmg;
     formulaParts.push(`+${bDmg} Bank`);
   } else if (evalInfo.flanked && ability.flankBonusDmg) {
@@ -128,22 +123,23 @@ export function previewAttackForecast(map, units, attacker, targetPos, ability, 
     baseDamage += 1;
     formulaParts.push('+1 Flank');
   }
-
   if (target.statuses.marked > 0) {
     baseDamage += 2;
     formulaParts.push('+2 Mark');
   }
 
   const crossfireAllies = detectCrossfireAllies(map, units, attacker, target);
-  const crossfireDamage = crossfireAllies.length * 2;
+  const cfPerAlly = 2 + (attacker.bonusCrossfireDmg || 0);
+  const crossfireDamage = crossfireAllies.length * cfPerAlly;
   if (crossfireDamage > 0) formulaParts.push(`+${crossfireDamage} Crossfire`);
 
-  const shoveInfo = ability.shoveDist > 0 ? previewShieldShove(map, units, origin, target) : null;
+  const shoveInfo = ability.shoveDist > 0 ? previewShieldShove(state, attacker, origin, target) : null;
   const shoveDamage = shoveInfo?.bonusDmg ?? 0;
   if (shoveDamage > 0) formulaParts.push(`+${shoveDamage} ${shoveInfo.shortTag}`);
 
   const chainTargets = ability.chainsSoaked ? findCobaltChainTargets(map, units, target) : [];
-  if (chainTargets.length > 0) formulaParts.push(`+${ability.chainDamage}x${chainTargets.length} Arc`);
+  const chainDmg = (ability.chainDamage || 4) + (attacker.bonusChainDmg || 0);
+  if (chainTargets.length > 0) formulaParts.push(`+${chainDmg}x${chainTargets.length} Arc`);
 
   const totalDamage = baseDamage + crossfireDamage + shoveDamage;
   return {
@@ -161,8 +157,10 @@ export function previewAttackForecast(map, units, attacker, targetPos, ability, 
     directBlockedAt: useBankShot ? (directLos.blockedBy || directEval.coverSource || null) : null,
     crossfireAllies,
     crossfireDamage,
+    cfPerAlly,
     shoveInfo,
     chainTargets,
+    chainDmg,
     baseDamage,
     totalDamage,
     dmgFormula: formulaParts.join(' '),
@@ -192,14 +190,19 @@ export function computeHitChanceBreakdown(map, units, attacker, target, ability,
   else if (evalInfo.flanked) modifiers.push({ label: 'Flank Exposed', delta: 20, kind: 'pos' });
 
   if (evalInfo.coverPenalty < 0) {
+    const extraEvade = target.bonusCoverEvade ? -target.bonusCoverEvade : 0;
     modifiers.push({
       label: evalInfo.coverSource?.label || 'Cover',
-      delta: evalInfo.coverPenalty,
+      delta: evalInfo.coverPenalty + extraEvade,
       kind: 'neg',
       cause: evalInfo.coverType,
     });
   }
   if (evalInfo.concealed) modifiers.push({ label: 'Olive Concealment', delta: -25, kind: 'neg', cause: 'olive' });
+  if (target.statuses.evasive > 0) modifiers.push({ label: 'Vault Evade', delta: -25, kind: 'neg', cause: 'evade' });
+  if (target.guarding && evalInfo.coverType === 'none') {
+    modifiers.push({ label: 'Phalanx Guard', delta: -20, kind: 'neg', cause: 'guard' });
+  }
   if (target.statuses.marked > 0) modifiers.push({ label: 'Bulwark Mark', delta: 20, kind: 'combo' });
   if (target.statuses.soaked > 0 && ability.kind === 'ranged') modifiers.push({ label: 'Soaked Footing', delta: 10, kind: 'pos' });
   if (target.statuses.stunned > 0) modifiers.push({ label: 'Stunned Target', delta: 25, kind: 'pos' });
@@ -212,25 +215,16 @@ export function explainMissOrGrazeReason(roll, hitChance, modifiers) {
   const penalties = modifiers.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta);
   if (penalties.length > 0) {
     const main = penalties[0];
-    const shortCause =
-      main.cause === 'pillar'
-        ? 'COVER -40%'
-        : main.cause === 'parapet'
-          ? 'COVER -20%'
-          : main.cause === 'olive'
-            ? 'CONCEALED -25%'
-            : main.cause === 'uphill'
-              ? 'UPHILL -15%'
-              : `${main.label.toUpperCase()} ${main.delta}%`;
+    const reasonTag = `${main.label} ${main.delta}%`;
     return {
-      headline: `MISS! ${shortCause}`,
-      detail: `Roll ${roll} > ${hitChance}% · ${main.label} (${main.delta}%)`,
+      headline: `MISS! Rolled ${roll} > ${hitChance}% · ${reasonTag}`,
+      detail: `MISS! Rolled ${roll} > ${hitChance}% · ${main.label} (${main.delta}%)`,
       causeType: main.cause || 'cover',
     };
   }
   return {
-    headline: 'MISS! EVADED',
-    detail: `Roll ${roll} > ${hitChance}% · Glancing deflection`,
+    headline: `MISS! Rolled ${roll} > ${hitChance}% · Evaded`,
+    detail: `MISS! Rolled ${roll} > ${hitChance}% · Target evaded shot`,
     causeType: 'evade',
   };
 }
@@ -250,35 +244,56 @@ export function detectCrossfireAllies(map, units, attacker, target) {
   return assists;
 }
 
-export function previewShieldShove(map, units, attackerPos, target) {
+export function previewShieldShove(state, attacker, attackerPos, target) {
+  const { map, units } = state;
   const dx = Math.sign(target.x - attackerPos.x);
   const dy = Math.sign(target.y - attackerPos.y);
   if (dx === 0 && dy === 0) return null;
 
+  const bonus = attacker.bonusShoveDmg || 0;
   const destX = target.x + dx;
   const destY = target.y + dy;
   const srcTile = getTile(map, target.x, target.y);
   const dstTile = getTile(map, destX, destY);
 
   if (!dstTile || dstTile.type === 'void') {
-    return { moved: false, toX: target.x, toY: target.y, slamType: 'wall', bonusDmg: 3, stun: true, shortTag: 'Slam', label: 'WALL SLAM +3' };
+    return { moved: false, toX: target.x, toY: target.y, slamType: 'wall', bonusDmg: 3 + bonus, stun: true, shortTag: 'Slam', label: `WALL SLAM +${3 + bonus}` };
   }
   if (dstTile.type === 'amphora') {
-    return { moved: true, toX: destX, toY: destY, slamType: 'amphora', bonusDmg: 4, stun: false, shortTag: 'Oil Blast', label: 'SHOVE -> BLAST +4' };
+    return { moved: true, toX: destX, toY: destY, slamType: 'amphora', bonusDmg: 4 + bonus, stun: false, shortTag: 'Blast', label: `SHOVE -> BLAST +${4 + bonus}` };
   }
   if (!isTileWalkable(dstTile) || dstTile.elev > (srcTile?.elev ?? 0)) {
-    return { moved: false, toX: target.x, toY: target.y, slamType: 'wall', bonusDmg: 3, stun: true, shortTag: 'Wall Slam', label: 'WALL SLAM +3' };
+    return { moved: false, toX: target.x, toY: target.y, slamType: 'wall', bonusDmg: 3 + bonus, stun: true, shortTag: 'Wall Slam', label: `WALL SLAM +${3 + bonus}` };
   }
   const blocker = getUnitAt(units, destX, destY, target.id);
   if (blocker) {
-    return { moved: false, toX: target.x, toY: target.y, slamType: 'unit', collideUnit: blocker, bonusDmg: 2, stun: false, shortTag: 'Collide', label: 'COLLIDE +2' };
+    return { moved: false, toX: target.x, toY: target.y, slamType: 'unit', collideUnit: blocker, bonusDmg: 2 + bonus, stun: false, shortTag: 'Collide', label: `COLLIDE +${2 + bonus}` };
   }
+
+  // FRIENDLY-FIRE SHOVE CHECK: pushing enemy into another enemy's active Sniper or Mortar Intent!
+  const ff = findFriendlyFireRedirect(state, target, destX, destY);
+  if (ff) {
+    const ffDmg = ff.damage + bonus;
+    return {
+      moved: true,
+      toX: destX,
+      toY: destY,
+      slamType: 'friendly_fire',
+      friendlyFire: ff,
+      bonusDmg: ffDmg,
+      soaks: dstTile.type === 'canal',
+      stun: false,
+      shortTag: 'Friendly Fire',
+      label: `REDIRECTED! FRIENDLY FIRE +${ffDmg}`,
+    };
+  }
+
   if (dstTile.type === 'canal') {
-    const dmg = (srcTile?.elev ?? 0) > dstTile.elev ? 3 : 2;
+    const dmg = ((srcTile?.elev ?? 0) > dstTile.elev ? 3 : 2) + bonus;
     return { moved: true, toX: destX, toY: destY, slamType: 'canal', bonusDmg: dmg, soaks: true, stun: false, shortTag: 'Canal', label: `CANAL DUNK +${dmg}` };
   }
   if ((srcTile?.elev ?? 0) > dstTile.elev) {
-    return { moved: true, toX: destX, toY: destY, slamType: 'fall', bonusDmg: 3, stun: false, shortTag: 'Drop', label: 'TERRACE DROP +3' };
+    return { moved: true, toX: destX, toY: destY, slamType: 'fall', bonusDmg: 3 + bonus, stun: false, shortTag: 'Drop', label: `TERRACE DROP +${3 + bonus}` };
   }
   return { moved: true, toX: destX, toY: destY, slamType: 'push', bonusDmg: 0, stun: false, shortTag: 'Shove', label: 'SHOVE 1 TILE' };
 }
@@ -286,7 +301,8 @@ export function previewShieldShove(map, units, attackerPos, target) {
 export function findCobaltChainTargets(map, units, primaryTarget) {
   if (!primaryTarget || primaryTarget.hp <= 0) return [];
   const pTile = getTile(map, primaryTarget.x, primaryTarget.y);
-  if (!(primaryTarget.statuses.soaked > 0 || pTile?.type === 'canal' || pTile?.wet)) return [];
+  const nearPylon = hasAdjacentPylon(map, primaryTarget.x, primaryTarget.y);
+  if (!(primaryTarget.statuses.soaked > 0 || pTile?.type === 'canal' || pTile?.wet || nearPylon)) return [];
 
   const chained = [];
   const visited = new Set([primaryTarget.id]);
@@ -297,7 +313,8 @@ export function findCobaltChainTargets(map, units, primaryTarget) {
     for (const u of units) {
       if (u.hp <= 0 || u.team !== primaryTarget.team || visited.has(u.id)) continue;
       const ut = getTile(map, u.x, u.y);
-      if (!(u.statuses.soaked > 0 || ut?.type === 'canal' || ut?.wet)) continue;
+      const isWet = u.statuses.soaked > 0 || ut?.type === 'canal' || ut?.wet || hasAdjacentPylon(map, u.x, u.y);
+      if (!isWet) continue;
       if (manhattan(cur.x, cur.y, u.x, u.y) <= 3) {
         visited.add(u.id);
         chained.push({ from: cur, to: u });
@@ -306,4 +323,13 @@ export function findCobaltChainTargets(map, units, primaryTarget) {
     }
   }
   return chained;
+}
+
+function hasAdjacentPylon(map, x, y) {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (getTile(map, x + dx, y + dy)?.type === 'pylon') return true;
+    }
+  }
+  return false;
 }

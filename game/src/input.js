@@ -1,91 +1,144 @@
 /**
- * Keyboard and pointer interaction controls: tile picking, hover damage forecast,
- * move/attack execution, move-undo hotkey, and smooth camera panning/zooming.
+ * Battlefield pointer & keyboard controller: isometric tile picking, skill switching (1-3),
+ * threat-zone toggle (T), chapter selector (C), move undo (Z), and camera pan/zoom.
  */
 
+import { getActiveUnit } from './turn-order.js';
 import { pickTileAtScreen } from './iso-projection.js';
+import { tileKey } from './grid-rules.js';
 
-export function screenToGridTile(canvas, clientX, clientY, state) {
-  const rect = canvas.getBoundingClientRect();
-  return pickTileAtScreen(clientX - rect.left, clientY - rect.top, rect.width, rect.height, state.map, state.camera);
-}
+export function attachBattlefieldInput(canvas, getState, actions) {
+  let dragStart = null;
+  let dragged = false;
 
-export function bindKeyboardAndPointerControls(canvas, getState, handlers) {
-  let dragging = false;
-  let dragStart = { x: 0, y: 0 };
-  let camStart = { x: 0, y: 0 };
-  let movedWhileDrag = false;
+  const getCanvasPoint = (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ev.clientX - rect.left,
+      y: ev.clientY - rect.top,
+      w: rect.width,
+      h: rect.height,
+    };
+  };
 
   canvas.addEventListener('pointerdown', (ev) => {
-    if (ev.button === 2 || ev.button === 1) {
-      dragging = true;
-      movedWhileDrag = false;
-      dragStart = { x: ev.clientX, y: ev.clientY };
-      const st = getState();
-      camStart = { x: st.camera.x, y: st.camera.y };
+    if (ev.button === 2) {
+      actions.onCancel();
       return;
     }
-    if (ev.button === 0) {
-      const tile = screenToGridTile(canvas, ev.clientX, ev.clientY, getState());
-      if (tile) handlers.onTileClick(tile);
-    }
+    dragStart = { x: ev.clientX, y: ev.clientY };
+    dragged = false;
   });
 
   canvas.addEventListener('pointermove', (ev) => {
-    const st = getState();
-    if (dragging) {
+    const state = getState();
+    if (!state || state.outcome || state.showHelp || state.showChapterMenu) return;
+
+    if (dragStart && (ev.buttons & 1)) {
       const dx = ev.clientX - dragStart.x;
       const dy = ev.clientY - dragStart.y;
-      if (Math.hypot(dx, dy) > 4) movedWhileDrag = true;
-      st.camera.x = Math.max(-180, Math.min(180, camStart.x + dx));
-      st.camera.y = Math.max(-120, Math.min(120, camStart.y + dy));
+      if (Math.hypot(dx, dy) > 8) dragged = true;
+      if (dragged) {
+        state.camera.x = Math.max(-220, Math.min(220, state.camera.x + dx));
+        state.camera.y = Math.max(-160, Math.min(160, state.camera.y + dy));
+        dragStart = { x: ev.clientX, y: ev.clientY };
+        return;
+      }
+    }
+
+    const pt = getCanvasPoint(ev);
+    const tile = pickTileAtScreen(pt.x, pt.y, pt.w, pt.h, state.map, state.camera);
+    const prev = state.hoveredTile;
+    if (tile) {
+      if (!prev || prev.x !== tile.x || prev.y !== tile.y) {
+        actions.onHoverTile(tile);
+      }
+    }
+  });
+
+  canvas.addEventListener('pointerup', (ev) => {
+    const wasDragged = dragged;
+    dragStart = null;
+    dragged = false;
+    if (wasDragged || ev.button !== 0) return;
+
+    const state = getState();
+    if (!state || state.outcome || state.showHelp || state.showChapterMenu) return;
+    const active = getActiveUnit(state);
+    if (!active || active.team !== 'player') return;
+
+    const pt = getCanvasPoint(ev);
+    const tile = pickTileAtScreen(pt.x, pt.y, pt.w, pt.h, state.map, state.camera);
+    if (!tile) return;
+
+    const key = tileKey(tile.x, tile.y);
+    if (state.attackRange.has(key)) {
+      actions.onAttackTile(tile.x, tile.y);
       return;
     }
-    const tile = screenToGridTile(canvas, ev.clientX, ev.clientY, st);
-    const prev = st.hoveredTile;
-    if ((tile?.x ?? -1) !== (prev?.x ?? -1) || (tile?.y ?? -1) !== (prev?.y ?? -1)) {
-      handlers.onTileHover(tile);
+    if (state.moveRange.has(key)) {
+      actions.onMoveTile(tile.x, tile.y);
     }
   });
 
-  window.addEventListener('pointerup', () => {
-    dragging = false;
-    movedWhileDrag = false;
-  });
+  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
-  canvas.addEventListener('contextmenu', (ev) => {
-    ev.preventDefault();
-    if (!movedWhileDrag) handlers.onUndo();
-  });
-
-  canvas.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    const st = getState();
-    st.camera.zoom = Math.max(0.84, Math.min(1.24, st.camera.zoom + (ev.deltaY > 0 ? -0.07 : 0.07)));
-  }, { passive: false });
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      const state = getState();
+      if (!state || state.showHelp || state.showChapterMenu) return;
+      ev.preventDefault();
+      const delta = ev.deltaY > 0 ? -0.06 : 0.06;
+      state.camera.zoom = Math.max(0.84, Math.min(1.22, state.camera.zoom + delta));
+    },
+    { passive: false },
+  );
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
-    const st = getState();
+    const state = getState();
+    if (!state) return;
     const key = ev.key.toLowerCase();
 
-    if (key === '1') handlers.onSelectAbility(0);
-    else if (key === '2') handlers.onSelectAbility(1);
-    else if (key === 'z') handlers.onUndo();
-    else if (key === ' ' || key === 'enter') {
+    if (key === 'escape') {
+      actions.onCancel();
+      return;
+    }
+    if (key === '?' || key === 'h') {
+      actions.onToggleHelp();
+      return;
+    }
+    if (key === 'c') {
+      actions.onToggleChapters();
+      return;
+    }
+    if (key === 'm') {
+      actions.onToggleMute();
+      return;
+    }
+    if (key === 'r') {
+      actions.onRestart();
+      return;
+    }
+    if (state.outcome || state.showHelp || state.showChapterMenu) return;
+
+    if (key === '1' || key === '2' || key === '3') {
+      actions.onSelectAbility(Number(key) - 1);
+    } else if (key === 't') {
+      actions.onToggleThreat();
+    } else if (key === 'z') {
+      actions.onUndo();
+    } else if (key === ' ' || key === 'enter') {
       ev.preventDefault();
-      handlers.onEndTurn();
-    } else if (key === 'r') handlers.onRestart();
-    else if (key === 'm') handlers.onToggleMute();
-    else if (key === '?' || key === 'h') handlers.onToggleHelp();
-    else if (key === 'escape' && st.showHelp) handlers.onToggleHelp();
-    else if (key === '0') {
-      st.camera.x = 0;
-      st.camera.y = 0;
-      st.camera.zoom = 1;
-    } else if (key === 'arrowleft' || key === 'a') st.camera.x = Math.min(180, st.camera.x + 28);
-    else if (key === 'arrowright' || key === 'd') st.camera.x = Math.max(-180, st.camera.x - 28);
-    else if (key === 'arrowup' || key === 'w') st.camera.y = Math.min(120, st.camera.y + 24);
-    else if (key === 'arrowdown' || key === 's') st.camera.y = Math.max(-120, st.camera.y - 24);
+      actions.onEndTurn();
+    } else if (key === 'arrowleft' || key === 'a') {
+      state.camera.x = Math.min(220, state.camera.x + 28);
+    } else if (key === 'arrowright' || key === 'd') {
+      state.camera.x = Math.max(-220, state.camera.x - 28);
+    } else if (key === 'arrowup' || key === 'w') {
+      state.camera.y = Math.min(160, state.camera.y + 24);
+    } else if (key === 'arrowdown' || key === 's') {
+      state.camera.y = Math.max(-160, state.camera.y - 24);
+    }
   });
 }

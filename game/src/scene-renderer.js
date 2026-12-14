@@ -1,19 +1,18 @@
 /**
- * Top-level battlefield render pipeline coordinating backdrop, tiles, props,
- * distinct character silhouettes, tactical overlays, VFX, and forecast card.
+ * Top-level battlefield scene coordinator combining sunlit Mediterranean backdrops,
+ * elevation tiles, layered miniatures, zero-overlap badges, enemy intents, and VFX.
  */
 
 import { getActiveUnit } from './turn-order.js';
 import { getTile } from './grid-rules.js';
 import { getBoardOrigin, gridToScreen } from './iso-projection.js';
+import { createLabelPlacer } from './label-layout.js';
+import { drawUnitHudBadges, reserveUnitBadgeSlots } from './unit-badges.js';
+import { drawRangeAndIntentOverlays } from './range-overlay.js';
+import { drawFloatingDamageForecast, drawTrajectoryPreviews } from './trajectory-preview.js';
+import { drawCombatVfxAndCallouts } from './combat-vfx.js';
 import { drawArchitecturalProp, drawIsometricTileGrid, drawMediterraneanBackdrop } from './board-renderer.js';
-import { drawDistinctUnitSilhouette } from './unit-renderer.js';
-import {
-  drawBankShotAndComboVectors,
-  drawCombatVfxAndCallouts,
-  drawFloatingDamageForecast,
-  drawRangeOverlays,
-} from './tactical-overlay.js';
+import { drawLayeredUnitMiniature } from './unit-sprites.js';
 
 export function renderBattlefield(ctx, state, width, height) {
   const { map, units, camera, forecast, time } = state;
@@ -22,7 +21,30 @@ export function renderBattlefield(ctx, state, width, height) {
 
   drawMediterraneanBackdrop(ctx, width, height, map.palette, time);
   drawIsometricTileGrid(ctx, state, originX, originY, zoom);
-  drawRangeOverlays(ctx, state, originX, originY, zoom);
+
+  const hasForecast = Boolean(forecast && forecast.valid);
+  const placer = createLabelPlacer(width, height, hasForecast);
+
+  // Reserve Bank-Shot bounce anchor & golden beam midpoint corridor BEFORE placing any badges
+  if (hasForecast && forecast.isBankShot && forecast.bankShot) {
+    const aTile = getTile(map, forecast.bankShot.anchorTile.x, forecast.bankShot.anchorTile.y);
+    const bp = gridToScreen(forecast.bankShot.bouncePos.x, forecast.bankShot.bouncePos.y, aTile?.elev ?? 0, originX, originY, zoom);
+    placer.reserveBox(bp.x - 22, bp.y - 54 * zoom, 44, 38 * zoom, 'bank_anchor');
+    const sTile = getTile(map, forecast.origin.x, forecast.origin.y);
+    const tTile = getTile(map, forecast.targetTile.x, forecast.targetTile.y);
+    if (sTile && tTile) {
+      const sp = gridToScreen(forecast.origin.x, forecast.origin.y, sTile.elev, originX, originY, zoom);
+      const tp = gridToScreen(forecast.targetTile.x, forecast.targetTile.y, tTile.elev, originX, originY, zoom);
+      const m1x = (sp.x + bp.x) * 0.5;
+      const m1y = ((sp.y - 30 * zoom) + (bp.y - 38 * zoom)) * 0.5;
+      const m2x = (bp.x + tp.x) * 0.5;
+      const m2y = ((bp.y - 38 * zoom) + (tp.y - 26 * zoom)) * 0.5;
+      placer.reserveBox(m1x - 26, m1y - 12, 52, 24, 'bank_leg1');
+      placer.reserveBox(m2x - 26, m2y - 12, 52, 24, 'bank_leg2');
+    }
+  }
+
+  drawRangeAndIntentOverlays(ctx, state, originX, originY, zoom, placer);
 
   const activeUnit = getActiveUnit(state);
   const activeAnchor = forecast?.isBankShot ? forecast.bankShot?.anchorTile : null;
@@ -32,7 +54,13 @@ export function renderBattlefield(ctx, state, width, height) {
     for (let x = 0; x < map.width; x++) {
       const tile = map.tiles[y][x];
       if (!tile || tile.type === 'void') continue;
-      if (tile.type === 'pillar' || tile.type === 'parapet' || tile.type === 'amphora' || tile.type === 'olive') {
+      if (
+        tile.type === 'pillar' ||
+        tile.type === 'parapet' ||
+        tile.type === 'amphora' ||
+        tile.type === 'olive' ||
+        tile.type === 'pylon'
+      ) {
         renderables.push({ kind: 'prop', depth: x + y + 0.1, tile });
       }
     }
@@ -43,33 +71,34 @@ export function renderBattlefield(ctx, state, width, height) {
   }
   renderables.sort((a, b) => a.depth - b.depth);
 
-  // Reserve upper-right forecast card and active ricochet bounce vertex so labels never clip!
-  const placedLabels = [];
-  if (forecast && forecast.valid) {
-    placedLabels.push({ x: width - 264, y: 64, w: 260, h: 196 });
-    if (forecast.isBankShot && forecast.bankShot) {
-      const aTile = getTile(map, forecast.bankShot.anchorTile.x, forecast.bankShot.anchorTile.y);
-      const bp = gridToScreen(forecast.bankShot.bouncePos.x, forecast.bankShot.bouncePos.y, aTile?.elev ?? 0, originX, originY, zoom);
-      placedLabels.push({ x: bp.x - 20, y: bp.y - 54 * zoom, w: 40, h: 36 * zoom });
-    }
-  }
-
+  // Pass 1: Draw all props & layered character miniatures in true depth order
+  const unitPositions = [];
   for (const item of renderables) {
     if (item.kind === 'prop') {
       const t = item.tile;
       const p = gridToScreen(t.x, t.y, t.elev, originX, originY, zoom);
       const isAnchor = Boolean(activeAnchor && activeAnchor.x === t.x && activeAnchor.y === t.y);
-      drawArchitecturalProp(ctx, t, p.x, p.y, zoom, isAnchor, time);
+      drawArchitecturalProp(ctx, t, p.x, p.y, zoom, isAnchor, map.palette, time);
     } else {
       const u = item.unit;
       const tile = getTile(map, Math.round(u.anim.renderX), Math.round(u.anim.renderY));
       const p = gridToScreen(u.anim.renderX, u.anim.renderY, tile?.elev ?? 0, originX, originY, zoom);
       const cy = p.y + (tile?.type === 'canal' ? 7 * zoom : 0);
-      drawDistinctUnitSilhouette(ctx, u, p.x, cy, zoom, activeUnit?.id === u.id, forecast, time, placedLabels);
+      drawLayeredUnitMiniature(ctx, u, p.x, cy, zoom, activeUnit?.id === u.id, time);
+      unitPositions.push({ unit: u, cx: p.x, cy });
     }
   }
 
-  drawBankShotAndComboVectors(ctx, state, originX, originY, zoom, placedLabels);
-  drawCombatVfxAndCallouts(ctx, state, originX, originY, zoom, placedLabels);
+  // Pass 2: Reserve unit badge slots FIRST (prevents eviction), paint trajectories BEHIND badges,
+  // then paint unit badges OVER trajectories so no beam ever slices through unit text!
+  const badgeLayouts = reserveUnitBadgeSlots(ctx, unitPositions, zoom, activeUnit?.id, forecast, placer);
+  drawTrajectoryPreviews(ctx, state, originX, originY, zoom, placer);
+  for (const layout of badgeLayouts) {
+    drawUnitHudBadges(ctx, layout, zoom, forecast, time);
+  }
+  drawCombatVfxAndCallouts(ctx, state, originX, originY, zoom, placer);
   drawFloatingDamageForecast(ctx, state, width, originX, originY, zoom);
+
+  // Record placed label rects for live automated QA zero-overlap verification
+  state.lastLabelRects = placer.getPlacedRects();
 }

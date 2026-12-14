@@ -1,6 +1,9 @@
 /**
- * Initiative turn order, action-point economy, move-undo stack, and round transitions.
+ * Interleaved initiative turn order, action-point economy, move-undo stack,
+ * and clean round transitions with status & Crossfire refresh.
  */
+
+import { tickUnitStatuses } from './status-effects.js';
 
 export function buildTurnOrder(units) {
   return units
@@ -16,8 +19,7 @@ export function buildTurnOrder(units) {
 
 export function getActiveUnit(state) {
   const id = state.turnOrder[state.turnIndex];
-  if (!id) return null;
-  return state.units.find((u) => u.id === id && u.hp > 0) || null;
+  return id ? state.units.find((u) => u.id === id && u.hp > 0) || null : null;
 }
 
 export function beginUnitTurn(state, unit) {
@@ -29,10 +31,9 @@ export function beginUnitTurn(state, unit) {
   unit.guarding = false;
   state.moveHistory = [];
 
-  if (unit.statuses.pinned > 0) unit.statuses.pinned -= 1;
-  if (unit.statuses.marked > 0) unit.statuses.marked -= 1;
-  if (unit.statuses.stunned > 0) {
-    unit.statuses.stunned = 0;
+  const tile = state.map.tiles[unit.y]?.[unit.x];
+  const tick = tickUnitStatuses(unit, tile);
+  if (tick.stunned) {
     unit.ap = 0;
     return { skipped: true, reason: 'stunned' };
   }
@@ -68,6 +69,7 @@ export function undoLastMove(state) {
   active.hasMoved = snap.hasMoved;
   active.statuses.soaked = snap.soaked;
   state.activeAbilityIndex = 0;
+  state.hoveredTile = null;
   state.forecast = null;
   return true;
 }
@@ -86,13 +88,7 @@ export function advanceTurnOrder(state) {
     newRound = true;
     state.round += 1;
     for (const u of state.units) {
-      if (u.hp > 0) {
-        u.crossfireReady = true;
-        if (u.statuses.soaked > 0) {
-          const tile = state.map.tiles[u.y]?.[u.x];
-          if (tile && tile.type !== 'canal') u.statuses.soaked -= 1;
-        }
-      }
+      if (u.hp > 0) u.crossfireReady = true;
     }
     state.turnOrder = buildTurnOrder(state.units);
     nextIdx = 0;

@@ -1,196 +1,193 @@
 /**
- * Terracotta Ricochet — Bank Shots, Shoves & Crossfire Tactics.
- * Entry point importing core tactical rules, unit classes, forecast/miss logic,
- * combat resolution, enemy AI, and campaign maps first for a clean source outline.
+ * Terracotta Ricochet — Turn-Based Isometric Tactics Game.
+ * Core tactical architecture imports lead the module graph: turn order, grid pathing,
+ * directional cover & bank-shot LOS, enemy intents, status effects, objectives,
+ * 3-skill unit classes, combat forecast & resolution, tactical AI, and 6-chapter campaign.
  */
 
 import { getActiveUnit } from './turn-order.js';
-import { getUnitAt } from './grid-rules.js';
+import { getTile } from './grid-rules.js';
+import { getDirectionalCoverShields } from './cover-los.js';
+import { planAllEnemyIntents } from './enemy-intent.js';
+import { STATUS_DEFS } from './status-effects.js';
+import { evaluateMissionObjective } from './mission-objectives.js';
 import { UNIT_CLASSES } from './unit-classes.js';
 import { previewAttackForecast } from './combat-forecast.js';
 import { resolveCombatAction } from './combat-resolver.js';
-import { chooseEnemyTacticalAction } from './enemy-ai.js';
+import { executeEnemyTurn } from './enemy-ai.js';
+import { chooseCampaignPromotion, createCampaignProgress } from './campaign.js';
 import { CAMPAIGN_MAPS } from './maps.js';
 import {
   commitUnitAbility,
   createGameState,
   endCurrentUnitTurn,
   moveSelectedUnit,
-  recomputeActiveOverlays,
   selectAbility,
   stepGameSimulation,
+  toggleThreatZone,
   triggerUndoMove,
   updateHoverForecast,
 } from './state.js';
-import { renderBattlefield } from './scene-renderer.js';
-import { renderHud } from './hud.js';
+import { syncGameHud } from './hud.js';
 import { playTacticsSound, toggleAudioMute } from './audio.js';
-import { bindKeyboardAndPointerControls } from './input.js';
+import { attachBattlefieldInput } from './input.js';
+import { countLabelOverlaps } from './label-layout.js';
+import { renderBattlefield } from './scene-renderer.js';
+
+const params = new URLSearchParams(window.location.search);
+const initialMap = Math.max(0, Math.min(CAMPAIGN_MAPS.length - 1, Number(params.get('map') || 0) || 0));
+const initialSeed = Number(params.get('seed') || 1) || 1;
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const statusEl = document.getElementById('status');
-
-const hudElements = {
+const dom = {
+  header: document.getElementById('mission-header'),
   turnBar: document.getElementById('turn-order-bar'),
-  missionHeader: document.getElementById('mission-header'),
-  abilityDock: document.getElementById('ability-dock'),
+  banner: document.getElementById('phase-banner'),
   combatLog: document.getElementById('combat-log'),
-  tileInspector: document.getElementById('tile-inspector'),
-  debriefModal: document.getElementById('debrief-modal'),
+  abilityDock: document.getElementById('ability-dock'),
+  inspector: document.getElementById('tile-inspector'),
+  debrief: document.getElementById('debrief-modal'),
+  chapterModal: document.getElementById('chapter-modal'),
   helpModal: document.getElementById('help-modal'),
-  bannerEl: document.getElementById('phase-banner'),
+  status: document.getElementById('status'),
 };
 
-const params = new URLSearchParams(window.location.search);
-const seedParam = Number(params.get('seed') || 1) || 1;
-const mapParam = Number(params.get('map') || 0) || 0;
-
-let state = createGameState(mapParam, seedParam);
-let lastHudStamp = '';
-
-function announce(msg) {
-  if (statusEl) statusEl.textContent = msg;
-}
+const campaign = createCampaignProgress();
+let state = createGameState(initialMap, initialSeed, campaign);
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
 
 function resizeCanvas() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  canvas.width = Math.round(viewW * dpr);
+  canvas.height = Math.round(viewH * dpr);
+  canvas.style.width = `${viewW}px`;
+  canvas.style.height = `${viewH}px`;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
 
-const handlers = {
-  onLoadMap(mapIndex) {
-    state = createGameState(mapIndex % CAMPAIGN_MAPS.length, seedParam);
-    playTacticsSound('ui');
-    announce(`Loaded ${state.mapMeta.name}`);
-    syncHud(true);
+const callbacks = {
+  onSelectMap(index) {
+    state = createGameState(index, initialSeed, campaign);
+    playTacticsSound('ui', state.rng);
+    syncNow();
+  },
+  onNextChapter() {
+    if (!campaign.selectedPromotionId && state.draftOptions.length > 0) {
+      chooseCampaignPromotion(campaign, state.draftOptions[0].id);
+    }
+    const nextIdx = Math.min(CAMPAIGN_MAPS.length - 1, state.mapIndex + 1);
+    state = createGameState(nextIdx, initialSeed, campaign);
+    playTacticsSound('ui', state.rng);
+    syncNow();
+  },
+  onPickPromotion(promoId) {
+    chooseCampaignPromotion(campaign, promoId);
+    playTacticsSound('ricochet', state.rng);
+    syncNow();
   },
   onRestart() {
-    state = createGameState(state.mapIndex, seedParam);
-    playTacticsSound('ui');
-    announce(`Restarted ${state.mapMeta.name}`);
-    syncHud(true);
+    state = createGameState(state.mapIndex, initialSeed, campaign);
+    playTacticsSound('ui', state.rng);
+    syncNow();
   },
   onSelectAbility(index) {
     selectAbility(state, index);
-    playTacticsSound('ui');
-    syncHud(true);
+    playTacticsSound('ui', state.rng);
+    syncNow();
   },
-  onUndo() {
-    if (triggerUndoMove(state, playTacticsSound)) {
-      announce('Move undone');
-      syncHud(true);
-    }
+  onToggleThreat() {
+    toggleThreatZone(state);
+    playTacticsSound('ui', state.rng);
+    syncNow();
   },
-  onEndTurn() {
-    const active = getActiveUnit(state);
-    if (active && active.team === 'player' && !state.outcome) {
-      endCurrentUnitTurn(state, playTacticsSound);
-      syncHud(true);
-    }
-  },
-  onToggleMute() {
-    toggleAudioMute();
-    syncHud(true);
+  onToggleChapters() {
+    state.showChapterMenu = !state.showChapterMenu;
+    if (state.showChapterMenu) state.showHelp = false;
+    syncNow();
   },
   onToggleHelp() {
     state.showHelp = !state.showHelp;
-    syncHud(true);
+    if (state.showHelp) state.showChapterMenu = false;
+    syncNow();
   },
-  onTileHover(tile) {
+  onToggleMute() {
+    toggleAudioMute();
+    syncNow();
+  },
+  onUndo() {
+    triggerUndoMove(state, playTacticsSound);
+    syncNow();
+  },
+  onEndTurn() {
+    endCurrentUnitTurn(state, playTacticsSound);
+    syncNow();
+  },
+  onHoverTile(tile) {
     state.hoveredTile = tile;
     updateHoverForecast(state);
-    syncHud(true);
+    syncNow();
   },
-  onTileClick(tile) {
-    if (state.outcome || state.showHelp) return;
-    const active = getActiveUnit(state);
-    if (!active || active.team !== 'player') return;
-
-    const ability = active.abilities[state.activeAbilityIndex] || active.abilities[0];
-    const fc = previewAttackForecast(state.map, state.units, active, tile, ability);
-    if (fc && fc.valid) {
-      commitUnitAbility(state, tile.x, tile.y, playTacticsSound);
-      syncHud(true);
-      return;
+  onMoveTile(x, y) {
+    moveSelectedUnit(state, x, y, playTacticsSound);
+    syncNow();
+  },
+  onAttackTile(x, y) {
+    commitUnitAbility(state, x, y, playTacticsSound);
+    syncNow();
+  },
+  onCancel() {
+    if (state.showHelp || state.showChapterMenu) {
+      state.showHelp = false;
+      state.showChapterMenu = false;
+      syncNow();
     }
-
-    if (state.moveRange.has(`${tile.x},${tile.y}`)) {
-      moveSelectedUnit(state, tile.x, tile.y, playTacticsSound);
-      syncHud(true);
-      return;
-    }
-
-    const clickedUnit = getUnitAt(state.units, tile.x, tile.y);
-    if (clickedUnit && clickedUnit.id === active.id) recomputeActiveOverlays(state);
   },
 };
 
-function syncHud(force = false) {
+attachBattlefieldInput(canvas, () => state, callbacks);
+
+function syncNow() {
+  syncGameHud(dom, state, callbacks);
   const active = getActiveUnit(state);
-  const stamp = [
-    state.mapIndex,
-    state.round,
-    state.turnIndex,
-    active?.id,
-    active?.ap,
-    active?.hp,
-    state.activeAbilityIndex,
-    state.moveHistory.length,
-    state.hoveredTile?.x,
-    state.hoveredTile?.y,
-    state.combatLog[0]?.text,
-    state.outcome?.outcome,
-    state.showHelp,
-  ].join('|');
-
-  if (force || stamp !== lastHudStamp) {
-    lastHudStamp = stamp;
-    renderHud(hudElements, state, handlers);
-  }
-
-  if (hudElements.bannerEl) {
-    if (state.banner && state.banner.timer > 0 && !state.outcome && !state.forecast) {
-      hudElements.bannerEl.style.opacity = String(Math.min(1, state.banner.timer * 2));
-      hudElements.bannerEl.innerHTML = `<strong>${state.banner.text}</strong><span>${state.banner.sub || ''}</span>`;
-    } else {
-      hudElements.bannerEl.style.opacity = '0';
-    }
+  if (dom.status && active) {
+    dom.status.textContent = `Ch.${state.mapMeta.chapter} ${state.mapMeta.name} — Round ${state.round}, ${active.name} (${active.hp}/${active.maxHp} HP)`;
   }
 }
 
-bindKeyboardAndPointerControls(canvas, () => state, handlers);
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
-syncHud(true);
-
-window.__TERRACOTTA_TACTICS__ = {
-  getState: () => state,
-  loadMap: (idx) => handlers.onLoadMap(idx),
-  hoverTile: (tile) => handlers.onTileHover(tile),
-  clickTile: (tile) => handlers.onTileClick(tile),
-  selectAbility: (idx) => handlers.onSelectAbility(idx),
-  endTurn: () => handlers.onEndTurn(),
+// Lightweight read-only diagnostic metadata (never mutates gameplay)
+window.__TACTICS_META__ = {
   classes: Object.keys(UNIT_CLASSES),
-  maps: CAMPAIGN_MAPS.map((m) => m.name),
-  resolveCombatAction,
-  aiProbe: (u) => chooseEnemyTacticalAction(state, u),
+  statuses: Object.keys(STATUS_DEFS),
+  chapters: CAMPAIGN_MAPS.length,
+  inspect() {
+    return {
+      chapter: state.mapMeta.chapter,
+      round: state.round,
+      outcome: state.outcome,
+      labelCount: state.lastLabelRects.length,
+      labelOverlaps: countLabelOverlaps(state.lastLabelRects),
+      hasForecast: Boolean(state.forecast?.valid),
+      intentCount: state.enemyIntents.length,
+    };
+  },
+  hooks: { getTile, getDirectionalCoverShields, planAllEnemyIntents, evaluateMissionObjective, previewAttackForecast, resolveCombatAction, executeEnemyTurn },
 };
 
 let lastTs = performance.now();
-function frame(now) {
-  const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-  lastTs = now;
+function frame(ts) {
+  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+  lastTs = ts;
   stepGameSimulation(state, dt, playTacticsSound);
-  renderBattlefield(ctx, state, window.innerWidth, window.innerHeight);
-  syncHud(false);
+  renderBattlefield(ctx, state, viewW, viewH);
+  syncGameHud(dom, state, callbacks);
   requestAnimationFrame(frame);
 }
 
+syncNow();
 requestAnimationFrame(frame);
